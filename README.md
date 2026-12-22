@@ -2,22 +2,24 @@
 
 一张放在 Windows 桌面上的中文待办清单。**没做完的明天接着做，做完的今天划掉，明天收进历史。** 无需账号，离线可用，数据保存在本机。
 
-[下载 Windows 安装包](https://github.com/eagle-nyp/LiteTodo/releases/download/v1.0.0/LiteTodo-1.0.0-win64.msi)　·　[下载免安装版](https://github.com/eagle-nyp/LiteTodo/releases/download/v1.0.0/LiteTodo-1.0.0-win64.zip)　·　[全部版本与校验值](https://github.com/eagle-nyp/LiteTodo/releases)
+[EXE 安装版（可选安装位置）](https://github.com/eagle-nyp/LiteTodo/releases/download/v1.0.1/LiteTodo-1.0.1-Setup-win64.exe)　·　[ZIP 免安装版（解压即用）](https://github.com/eagle-nyp/LiteTodo/releases/download/v1.0.1/LiteTodo-1.0.1-Portable-win64.zip)　·　[全部版本与校验值](https://github.com/eagle-nyp/LiteTodo/releases)
 
 ![LiteTodo 轻待办，已完成事项划线并移到列表下方](docs/overview.png)
 
 ## 第一次用，选哪一个？
 
-适用于 **Windows 10 / 11 x64**。两种版本使用相同的程序，任选一种即可。下载 Releases 里的 `.msi` 或 `.zip`，不要把 GitHub 自动生成的 **Source code** 当作安装包。
+适用于 **Windows 10 / 11 x64**。两种版本使用相同的程序，任选一种即可。下载 Releases 里的 `Setup-win64.exe` 或 `.zip`，不要把 GitHub 自动生成的 **Source code** 当作安装包。
 
 | 版本 | 怎么打开 | 数据放在哪 |
 | --- | --- | --- |
-| 安装版 MSI | 双击安装，完成后在开始菜单搜索 **LiteTodo** | `%LOCALAPPDATA%\Programs\LiteTodo` |
-| 便携版 ZIP | 完整解压到可写目录，双击 `LiteTodo-1.0.0.exe` | 你放置程序的文件夹 |
+| EXE 安装版 | 双击带 `Setup` 的安装程序，点「浏览」指定安装位置，完成时可直接打开 | 你选择的安装目录 |
+| ZIP 免安装版 | 解压后把整个文件夹放到指定的可写目录，双击 `LiteTodo-1.0.1.exe` | 你放置程序的文件夹 |
 
 首次成功打开后，程序会在自己所在的文件夹中生成 **「轻待办」快捷方式**。把快捷方式拖到桌面即可，别把程序本身拖走。移走后不会反复生成；需要补建时，右键面板或托盘图标 → **在程序目录生成快捷方式**。
 
-> 已经在用便携版？最简单的升级方式是先从托盘退出旧版，把新版程序放到原来的数据目录再启动。直接改用 MSI 不会自动导入原目录的清单，迁移方法见下文。
+> 已经在用便携版？最简单的升级方式是先从托盘退出旧版，把新版程序放到原来的数据目录再启动。安装版也可以选择原数据目录。换目录不会自动迁移清单，迁移方法见下文。
+
+> 原 1.0.0 安装版默认目录是 `%LOCALAPPDATA%\Programs\LiteTodo`。升级前先退出并备份，确认新版清单正确后再决定是否卸载旧版。新版不再提供 MSI。
 
 ## 记一件事，排好今天的顺序
 
@@ -62,21 +64,20 @@
 
 ## 下载校验与源码构建
 
-当前版本未做代码签名。可从 [v1.0.0 发行页](https://github.com/eagle-nyp/LiteTodo/releases/tag/v1.0.0) 下载 `SHA256SUMS.txt`，在 PowerShell 中运行 `Get-FileHash .\LiteTodo-1.0.0-win64.msi`，比对对应文件的 SHA-256。
+当前版本未做代码签名。可从 [v1.0.1 发行页](https://github.com/eagle-nyp/LiteTodo/releases/tag/v1.0.1) 下载 `SHA256SUMS.txt`，在 PowerShell 中运行 `Get-FileHash .\LiteTodo-1.0.1-Setup-win64.exe`，比对对应文件的 SHA-256。
 
 程序使用 C++17 和 Windows 原生 API。开发环境为 Windows x64、[Zig 0.14.1](https://ziglang.org/download/) 和 PowerShell。在仓库根目录运行：
 
 ```powershell
 .\build.ps1 -Test      # 存储与历史测试
 .\build.ps1 -Probe     # 临时数据、快捷方式、模拟启动项、隐藏窗口交互及多档 DPI
-.\build.ps1            # 生成 bin\LiteTodo-1.0.0.exe
+.\build.ps1            # 生成 bin\LiteTodo-1.0.1.exe
 ```
 
-如果 Zig 不在 PATH 中，可追加 `-Zig 'D:\tools\zig.exe'`。制作安装包另需 [WiX Toolset 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm)，将其工具目录加入当前终端的 PATH，再运行：
+如果 Zig 不在 PATH 中，可追加 `-Zig 'D:\tools\zig.exe'`。制作 EXE 安装包需要 [NSIS 3.13](https://nsis.sourceforge.io/Download)，在仓库根目录运行：
 
 ```powershell
-candle.exe -arch x64 -out bin\LiteTodo.wixobj packaging\LiteTodo.wxs
-light.exe -out bin\LiteTodo-1.0.0-win64.msi bin\LiteTodo.wixobj
+makensis.exe /INPUTCHARSET UTF8 packaging\LiteTodo.nsi
 ```
 
 图中使用 0.6.2 的测试窗口渲染和示例事项，背景为示意。不同壁纸、显示缩放和输入法下的实际效果可能略有不同。

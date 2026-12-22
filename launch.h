@@ -15,7 +15,7 @@ bool liteCommand(const wchar_t *s,bool olderOnly=false){
         if(*p<L'0'||*p>L'9')return false;
         do{parts[j]=parts[j]*10+(*p++-L'0');if(parts[j]>65535)return false;}while(*p>=L'0'&&*p<=L'9');
         if(j>=1&&!_wcsicmp(p,L".exe\"")){
-            return !olderOnly||parts[0]<1; // Releases before 1.0.0
+            return !olderOnly||parts[0]<1||(parts[0]==1&&parts[1]==0&&parts[2]<1);
         }
         if(*p++!=L'.')return false;
     }
