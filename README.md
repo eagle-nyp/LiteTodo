@@ -80,3 +80,9 @@ light.exe -out bin\LiteTodo-0.6.2-win64.msi bin\LiteTodo.wixobj
 ```
 
 图中使用 0.6.2 的测试窗口渲染和示例事项，背景为示意。不同壁纸、显示缩放和输入法下的实际效果可能略有不同。
+
+## 致谢
+
+LiteTodo 的桌面待办设计受到 [PinToDesk](https://github.com/li5bo5/PinToDesk) 的启发。感谢作者 [li5bo5](https://github.com/li5bo5) 分享创意并开放源码。
+
+为了降低资源占用、长期保留本地记录，LiteTodo 采用 C++ 和 Windows 原生 API 重新实现了桌面清单，并针对日常使用重新设计了快捷输入、跨日归档和历史恢复功能。
