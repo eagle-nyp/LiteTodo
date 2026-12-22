@@ -75,15 +75,16 @@ void pressAt(int x,int y){
 }
 #define ASSERT_UI(x) do { if(!(x)){printf("FAIL %d %s err=%lu\n",__LINE__,#x,GetLastError());return 1;} } while(0)
 int launchChecks(const wchar_t *tmp){
-    const wchar_t target[]=L"\"C:\\便携 软件\\LiteTodo-0.6.2.exe\"",old[]=L"\"D:\\已移动\\LiteTodo-0.3.exe\"";
+    const wchar_t target[]=L"\"C:\\便携 软件\\LiteTodo-1.0.0.exe\"",old[]=L"\"D:\\已移动\\LiteTodo-0.3.exe\"";
     FakeRun r;ASSERT_UI(upgradeStartup(r,target)&&!r.writes);
     wcscpy(r.value,old);r.denied=true;ASSERT_UI(!upgradeStartup(r,target)&&!wcscmp(r.value,old));
     r.denied=false;ASSERT_UI(upgradeStartup(r,target)&&r.writes==1&&!wcscmp(r.value,target));
     ASSERT_UI(upgradeStartup(r,target)&&r.writes==1);
-    wcscpy(r.value,L"\"D:\\another\\LiteTodo-0.6.1.exe\"");
+    wcscpy(r.value,L"\"D:\\another\\LiteTodo-0.6.2.exe\"");
     ASSERT_UI(!toggleStartup(r,target,Startup::Other,old)&&r.writes==1);
     ASSERT_UI(upgradeStartup(r,target)&&r.writes==2);
-    wcscpy(r.value,L"\"D:\\other\\LiteTodo-0.7.exe\"");
+    ASSERT_UI(!liteCommand(L"\"D:\\other\\LiteTodo-1.0.0.exe\"",true));
+    wcscpy(r.value,L"\"D:\\other\\LiteTodo-1.0.1.exe\"");
     ASSERT_UI(upgradeStartup(r,target)&&r.writes==2);
     wchar_t previous[MAX_PATH];wcscpy(previous,r.value);
     ASSERT_UI(toggleStartup(r,target,Startup::Other,previous)&&r.writes==3);
@@ -94,7 +95,7 @@ int launchChecks(const wchar_t *tmp){
     wchar_t dir[MAX_PATH],exe[MAX_PATH],path[MAX_PATH],settings[MAX_PATH],extra[MAX_PATH],self[MAX_PATH];
     ASSERT_UI(wcslen(tmp)<MAX_PATH-60&&GetModuleFileNameW(nullptr,self,MAX_PATH));
     swprintf(dir,MAX_PATH,L"%ls快捷 验证\\",tmp);ASSERT_UI(CreateDirectoryW(dir,nullptr));
-    swprintf(exe,MAX_PATH,L"%lsLiteTodo-0.6.2.exe",dir);ASSERT_UI(CopyFileW(self,exe,TRUE));
+    swprintf(exe,MAX_PATH,L"%lsLiteTodo-1.0.0.exe",dir);ASSERT_UI(CopyFileW(self,exe,TRUE));
     swprintf(path,MAX_PATH,L"%ls轻待办.lnk",dir);swprintf(extra,MAX_PATH,L"%ls轻待办 (2).lnk",dir);
     swprintf(settings,MAX_PATH,L"%lslayout-v2.ini",dir);
     ASSERT_UI(WritePrivateProfileStringW(L"Board",L"layout",L"unchanged",settings));
@@ -114,7 +115,7 @@ int launchChecks(const wchar_t *tmp){
     CoUninitialize();
     wchar_t third[MAX_PATH],other[MAX_PATH];shortcutPath(third,dir,3);
     ASSERT_UI(ensureLocalLink(settings,exe,true)&&GetFileAttributesW(third)==INVALID_FILE_ATTRIBUTES);
-    swprintf(other,MAX_PATH,L"%lsLiteTodo-0.6.3.exe",dir);ASSERT_UI(CopyFileW(self,other,TRUE));
+    swprintf(other,MAX_PATH,L"%lsLiteTodo-1.0.1.exe",dir);ASSERT_UI(CopyFileW(self,other,TRUE));
     ASSERT_UI(ensureLocalLink(settings,other,false)&&GetFileAttributesW(third)!=INVALID_FILE_ATTRIBUTES);
     ASSERT_UI(GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(extra)!=INVALID_FILE_ATTRIBUTES);
     ASSERT_UI(GetPrivateProfileStringW(L"Board",L"layout",L"",buf,MAX_PATH,settings)&&!wcscmp(buf,L"unchanged"));

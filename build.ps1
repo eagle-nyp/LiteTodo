@@ -11,13 +11,13 @@ if($Test){
     if($LASTEXITCODE){throw 'Storage test failed'}
     return
 }
-if($Probe){$opts+='-DPROBE';$name='probe'}else{$opts+='-Wl,--subsystem,windows';$name='LiteTodo-0.6.2'}
+if($Probe){$opts+='-DPROBE';$name='probe'}else{$opts+='-Wl,--subsystem,windows';$name='LiteTodo-1.0.0'}
 & $Zig @opts "-I$dir" "$dir\main.cpp" "$dir\app.rc" -luser32 -lgdi32 -lshell32 -ladvapi32 -lpsapi -lole32 -luuid -o "$out\$name.exe"
 if($LASTEXITCODE){throw 'App build failed'}
 if($Probe){
     $oldTmp=$env:TMP; $oldTemp=$env:TEMP
     try {
-        $run=Join-Path $out ('probe-0.6.2-'+[guid]::NewGuid().ToString('N'))
+        $run=Join-Path $out ('probe-1.0.0-'+[guid]::NewGuid().ToString('N'))
         $env:TMP=$env:TEMP=(New-Item -ItemType Directory -Path $run).FullName
         & "$out\probe.exe" launch
         if($LASTEXITCODE){throw 'Launcher test failed'}

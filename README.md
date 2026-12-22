@@ -2,7 +2,7 @@
 
 一张放在 Windows 桌面上的中文待办清单。**没做完的明天接着做，做完的今天划掉，明天收进历史。** 无需账号，离线可用，数据保存在本机。
 
-[下载 Windows 安装包](https://github.com/eagle-nyp/LiteTodo/releases/download/v0.6.2/LiteTodo-0.6.2-win64.msi)　·　[下载免安装版](https://github.com/eagle-nyp/LiteTodo/releases/download/v0.6.2/LiteTodo-0.6.2-win64.zip)　·　[全部版本与校验值](https://github.com/eagle-nyp/LiteTodo/releases)
+[下载 Windows 安装包](https://github.com/eagle-nyp/LiteTodo/releases/download/v1.0.0/LiteTodo-1.0.0-win64.msi)　·　[下载免安装版](https://github.com/eagle-nyp/LiteTodo/releases/download/v1.0.0/LiteTodo-1.0.0-win64.zip)　·　[全部版本与校验值](https://github.com/eagle-nyp/LiteTodo/releases)
 
 ![LiteTodo 轻待办，已完成事项划线并移到列表下方](docs/overview.png)
 
@@ -13,7 +13,7 @@
 | 版本 | 怎么打开 | 数据放在哪 |
 | --- | --- | --- |
 | 安装版 MSI | 双击安装，完成后在开始菜单搜索 **LiteTodo** | `%LOCALAPPDATA%\Programs\LiteTodo` |
-| 便携版 ZIP | 完整解压到可写目录，双击 `LiteTodo-0.6.2.exe` | 你放置程序的文件夹 |
+| 便携版 ZIP | 完整解压到可写目录，双击 `LiteTodo-1.0.0.exe` | 你放置程序的文件夹 |
 
 首次成功打开后，程序会在自己所在的文件夹中生成 **「轻待办」快捷方式**。把快捷方式拖到桌面即可，别把程序本身拖走。移走后不会反复生成；需要补建时，右键面板或托盘图标 → **在程序目录生成快捷方式**。
 
@@ -62,21 +62,21 @@
 
 ## 下载校验与源码构建
 
-当前版本未做代码签名。可从 [v0.6.2 发行页](https://github.com/eagle-nyp/LiteTodo/releases/tag/v0.6.2) 下载 `SHA256SUMS.txt`，在 PowerShell 中运行 `Get-FileHash .\LiteTodo-0.6.2-win64.msi`，比对对应文件的 SHA-256。
+当前版本未做代码签名。可从 [v1.0.0 发行页](https://github.com/eagle-nyp/LiteTodo/releases/tag/v1.0.0) 下载 `SHA256SUMS.txt`，在 PowerShell 中运行 `Get-FileHash .\LiteTodo-1.0.0-win64.msi`，比对对应文件的 SHA-256。
 
 程序使用 C++17 和 Windows 原生 API。开发环境为 Windows x64、[Zig 0.14.1](https://ziglang.org/download/) 和 PowerShell。在仓库根目录运行：
 
 ```powershell
 .\build.ps1 -Test      # 存储与历史测试
 .\build.ps1 -Probe     # 临时数据、快捷方式、模拟启动项、隐藏窗口交互及多档 DPI
-.\build.ps1            # 生成 bin\LiteTodo-0.6.2.exe
+.\build.ps1            # 生成 bin\LiteTodo-1.0.0.exe
 ```
 
 如果 Zig 不在 PATH 中，可追加 `-Zig 'D:\tools\zig.exe'`。制作安装包另需 [WiX Toolset 3.14.1](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm)，将其工具目录加入当前终端的 PATH，再运行：
 
 ```powershell
 candle.exe -arch x64 -out bin\LiteTodo.wixobj packaging\LiteTodo.wxs
-light.exe -out bin\LiteTodo-0.6.2-win64.msi bin\LiteTodo.wixobj
+light.exe -out bin\LiteTodo-1.0.0-win64.msi bin\LiteTodo.wixobj
 ```
 
 图中使用 0.6.2 的测试窗口渲染和示例事项，背景为示意。不同壁纸、显示缩放和输入法下的实际效果可能略有不同。
