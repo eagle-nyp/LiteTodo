@@ -1,0 +1,24 @@
+# Local state and test output (never publish user data)
+bin/
+tasks.tsv*
+order-v1.dat*
+layout-v2.ini*
+*.lnk
+*.log
+*.tmp
+*.bmp
+*.bak
+*.exe
+*.zip
+*.msi
+*.wixobj
+*.wixpdb
+*.res
+*.obj
+*.pdb
+*.o
+/.zig-cache/
+/.cache/
+/preview-*.png
+/LiteTodo.ico
+/LiteTodo-A.ico

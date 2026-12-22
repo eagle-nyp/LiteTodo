@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="LiteTodo 轻待办" Language="2052" Codepage="936"
+           Version="0.6.2" Manufacturer="eagle-nyp" UpgradeCode="AC56A820-55A2-43D6-90B3-B290AE771416">
+    <Package InstallerVersion="500" InstallScope="perUser" InstallPrivileges="limited"
+             SummaryCodepage="936" Compressed="yes" />
+    <MajorUpgrade DowngradeErrorMessage="已有更新版本的轻待办。" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="LiteTodo.ico" SourceFile="Crystal06.ico" />
+    <Property Id="ARPPRODUCTICON" Value="LiteTodo.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/eagle-nyp/LiteTodo" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsDir" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="LiteTodo">
+            <Component Id="LiteTodoApp" Guid="0F250D83-9F5E-4CA4-8CD7-78CA240D90B2" Win64="yes">
+              <File Id="AppExe" Name="LiteTodo-0.6.2.exe" Source="bin\LiteTodo-0.6.2.exe" />
+              <Shortcut Id="InStartMenu" Directory="ProgramMenuFolder" Name="LiteTodo 轻待办"
+                        Target="[#AppExe]" WorkingDirectory="INSTALLDIR" Icon="LiteTodo.ico" />
+              <RegistryValue Root="HKCU" Key="Software\LiteTodo" Name="InstalledVersion"
+                             Type="string" Value="[ProductVersion]" KeyPath="yes" />
+              <RemoveFolder Id="EmptyAppDir" Directory="INSTALLDIR" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="LiteTodo" Level="1"><ComponentRef Id="LiteTodoApp" /></Feature>
+  </Product>
+</Wix>
