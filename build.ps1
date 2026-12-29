@@ -11,16 +11,28 @@ if($Test){
     if($LASTEXITCODE){throw 'Storage test failed'}
     return
 }
-if($Probe){$opts+='-DPROBE';$name='probe'}else{$opts+='-Wl,--subsystem,windows';$name='LiteTodo-1.0.1'}
-& $Zig @opts "-I$dir" "$dir\main.cpp" "$dir\app.rc" -luser32 -lgdi32 -lshell32 -ladvapi32 -lpsapi -lole32 -luuid -o "$out\$name.exe"
+$resource="$dir\app.rc"
+$opts+=@('-ld3d11','-ldcomp','-ldxgi')
+if($Probe){$opts+=@('-DPROBE','-ldwmapi');$name='probe'}else{
+    $opts+='-Wl,--subsystem,windows';$name='LiteTodo-1.1.0'
+}
+& $Zig @opts "-I$dir" "$dir\main.cpp" $resource -luser32 -lgdi32 -lshell32 -ladvapi32 -lpsapi -lole32 -luuid -o "$out\$name.exe"
 if($LASTEXITCODE){throw 'App build failed'}
 if($Probe){
     $oldTmp=$env:TMP; $oldTemp=$env:TEMP
     try {
-        $run=Join-Path $out ('probe-1.0.1-'+[guid]::NewGuid().ToString('N'))
+        $run=Join-Path $out ('probe-'+[guid]::NewGuid().ToString('N'))
         $env:TMP=$env:TEMP=(New-Item -ItemType Directory -Path $run).FullName
         & "$out\probe.exe" launch
         if($LASTEXITCODE){throw 'Launcher test failed'}
+        & "$out\probe.exe" migration
+        if($LASTEXITCODE){throw 'Order migration test failed'}
+        & "$out\probe.exe" 96 layer
+        if($LASTEXITCODE){throw 'Desktop layer test failed'}
+        & "$out\probe.exe" host
+        if($LASTEXITCODE){throw 'Cross-process desktop host test failed'}
+        & "$out\probe.exe" opacity
+        if($LASTEXITCODE){throw 'Desktop opacity test failed'}
         foreach($scale in 96,120,144,168,192,216,240,288){
             $env:TMP=$env:TEMP=(New-Item -ItemType Directory -Path "$run\$scale" -Force).FullName
             & "$out\probe.exe" $scale interactions

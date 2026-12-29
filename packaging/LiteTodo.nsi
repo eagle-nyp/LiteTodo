@@ -4,7 +4,7 @@ ManifestDPIAware true
 !include MUI2.nsh
 !include x64.nsh
 !include LogicLib.nsh
-!define VER "1.0.1"
+!define VER "1.1.0"
 !define APP "LiteTodo-${VER}.exe"
 !define REMOVE "Uninstall-LiteTodo-${VER}.exe"
 !define LINK "轻待办 LiteTodo ${VER}.lnk"

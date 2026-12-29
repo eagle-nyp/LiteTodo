@@ -7,7 +7,7 @@
 #endif
 
 constexpr wchar_t ClassName[]=L"LiteTodo.Board.1", HistoryClass[]=L"LiteTodo.Log.1";
-constexpr UINT TrayMsg=WM_APP+1, FixLayer=WM_APP+2, SaveText=WM_APP+3, CommitBlur=WM_APP+4;
+constexpr UINT TrayMsg=WM_APP+1, SaveText=WM_APP+3, CommitBlur=WM_APP+4;
 constexpr int Row=32, Top=100, HistTop=112, HistRow=51, Tool=29, Action=27;
 constexpr int QuickY=55,FieldH=36,Margin=14,EditorH=123,LogH=HistTop+HistRow*PageSize+51,Badge=34;
 constexpr wchar_t EditorClass[]=L"LiteTodo.Editor.2";
@@ -19,7 +19,7 @@ struct Colors {COLORREF bg,field,fg,muted,accent,tint,border,hover,danger;};
 const Colors light={RGB(250,251,252),RGB(240,243,246),RGB(30,39,47),RGB(91,104,117),RGB(13,113,90),RGB(215,242,231),RGB(218,224,228),RGB(237,241,244),RGB(174,65,57)};
 const Colors dark={RGB(29,32,38),RGB(40,44,51),RGB(246,248,250),RGB(168,177,188),RGB(142,228,198),RGB(42,69,66),RGB(62,68,78),RGB(37,41,48),RGB(247,159,149)};
 Colors c=light;
-struct Settings {int x,y,w=308,h=438,locked=0,night=1,alpha=102,size=14;} cfg;
+struct Settings {int x,y,w=308,h=438,locked=0,night=1,alpha=255,size=14;} cfg;
 HWND board,edit,editor,logWin,searchBox;
 HINSTANCE app;
 HBRUSH fieldBrush;
@@ -50,6 +50,7 @@ bool ready,tracking,logTracking,composing;
 bool resizing;
 POINT resizeStart;
 RECT resizeRect;
+#include "desktop.h"
 
 HFONT font(int height,int weight=400,bool line=false,const wchar_t *face=L"Microsoft YaHei UI") {
     return CreateFontW(-px(height),0,0,0,weight,FALSE,FALSE,line,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,face);
@@ -94,38 +95,21 @@ int height(HWND w){RECT r;GetClientRect(w,&r);return dip(r.bottom);}
 int visible(){return clamp((height(board)-Top-9)/Row,1,200);}
 int maxFirst(){int n=order.count-visible();return n>0?n:0;}
 void repaint(HWND w){if(w)InvalidateRect(w,nullptr,FALSE);}
-void warn(HWND owner,const wchar_t *s){MessageBoxW(owner,s,L"轻待办  ·  LiteTodo",MB_OK|MB_ICONWARNING);}
+void warn(HWND owner,const wchar_t *s){
+    if(owner&&(owner==board||owner==editor))owner=controller;
+    MessageBoxW(owner,s,L"轻待办  ·  LiteTodo",MB_OK|MB_ICONWARNING);
+}
 
-// Keep the 0.1-0.3 journal untouched: the optional sidecar stores only ordered IDs.
-// Rank small ID/index pairs rather than shifting 1 KiB task records for every row.
-struct Rank {unsigned id;int pos;};
-int compareRank(const void *a,const void *b){
-    auto x=((const Rank*)a)->id,y=((const Rank*)b)->id;return (x>y)-(x<y);
-}
-bool applyOrder(const unsigned *ids,int n){
-    int count=db.active.count;if(!count||!n)return true;
-    auto lookup=(Rank*)malloc(count*sizeof(Rank));auto rows=(Entry*)malloc(count*sizeof(Entry));
-    if(!lookup||!rows){free(lookup);free(rows);return false;}
-    for(int i=0;i<count;i++)lookup[i]={db.active.v[i].id,i};
-    qsort(lookup,count,sizeof(Rank),compareRank);
-    int k=0;
-    for(int j=n-1;j>=0;j--){
-        Rank key={ids[j],0};auto match=(Rank*)bsearch(&key,lookup,count,sizeof(Rank),compareRank);
-        if(!match||match->pos<0)continue;
-        auto &src=db.active.v[match->pos];rows[k++]=src;src.id=0;match->pos=-1;
-    }
-    // Rows created after the last drag keep newest-first priority.
-    for(int i=0;i<count;i++)if(db.active.v[i].id)rows[k++]=db.active.v[i];
-    free(lookup);free(db.active.v);db.active.v=rows;db.active.cap=count;return true;
-}
-bool loadOrder(){
+// Read legacy order once. Never create, overwrite or remove a user's old file.
+bool importLegacyOrder(){
+    if(db.hasOrder||!db.active.count)return true;
     HANDLE f=CreateFileW(sortFile,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
     if(f==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_FILE_NOT_FOUND;
     LARGE_INTEGER len={};DWORD got=0;bool ok=false;
     if(GetFileSizeEx(f,&len)&&len.QuadPart>=8&&len.QuadPart%4==0&&len.QuadPart<=16*1024*1024){
         DWORD bytes=len.LowPart;auto data=(unsigned*)malloc(bytes);
         if(data&&ReadFile(f,data,bytes,&got,nullptr)&&got==bytes&&data[0]==0x314f544c&&data[1]==bytes/4-2){
-            ok=applyOrder(data+2,(int)data[1]);
+            ok=db.applyOrder(data+2,(int)data[1])&&db.writeOrder(db.active.v,db.active.count);
         }
         free(data);
     }
@@ -139,23 +123,11 @@ int previewIndex(int pos){
     return pos;
 }
 bool saveOrder(){
-    int n=order.count;if(!n||n!=db.active.count||n>4194302)return false;
-    DWORD bytes=(n+2)*sizeof(unsigned);auto data=(unsigned*)malloc(bytes);auto rows=(Entry*)malloc(n*sizeof(Entry));
-    if(!data||!rows){free(data);free(rows);return false;}
-    data[0]=0x314f544c;data[1]=n;
-    for(int i=0;i<n;i++){
-        rows[n-1-i]=db.active.v[order.v[previewIndex(i)]];data[i+2]=rows[n-1-i].id;
-    }
-    wchar_t tmp[MAX_PATH];wcscpy(tmp,sortFile);wcscat(tmp,L".tmp");
-    HANDLE f=CreateFileW(tmp,GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr);bool ok=false;
-    if(f!=INVALID_HANDLE_VALUE){
-        DWORD wrote=0;ok=WriteFile(f,data,bytes,&wrote,nullptr)&&wrote==bytes&&FlushFileBuffers(f);
-        CloseHandle(f);
-        if(ok)ok=MoveFileExW(tmp,sortFile,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=FALSE;
-        if(!ok)DeleteFileW(tmp);
-    }
-    if(ok){free(db.active.v);db.active.v=rows;db.active.cap=n;}else free(rows);
-    free(data);return ok;
+    int n=order.count;if(!n||n!=db.active.count||n>MaxOrder)return false;
+    auto rows=(Entry*)malloc(n*sizeof(Entry));if(!rows)return false;
+    for(int i=0;i<n;i++)rows[n-1-i]=db.active.v[order.v[previewIndex(i)]];
+    if(!db.writeOrder(rows,n)){free(rows);return false;}
+    free(db.active.v);db.active.v=rows;db.active.cap=n;return true;
 }
 HCURSOR rowCursor(int x,int y);
 void stopDrag(){
@@ -437,6 +409,12 @@ void compose(HDC dc,DWORD *bits,int w,int h,HWND win){
     }
 }
 bool presentWindow(HWND win){
+    if(composedPane(win)&&!attachedPane(win)){
+        if(IsWindowVisible(win))ShowWindow(win,SW_HIDE);
+        return false;
+    }
+    // The graphics device may still be unavailable for a moment after resume.
+    if(composedPane(win)&&!gpu.compositor.p&&!gpu.start()){gpu.stop();return false;}
     RECT r;GetWindowRect(win,&r);SIZE s={r.right-r.left,r.bottom-r.top};
     if(s.cx<=0||s.cy<=0||IsIconic(win))return false;
     BITMAPINFO bi={};auto &hdr=bi.bmiHeader;hdr.biSize=sizeof(hdr);hdr.biWidth=s.cx;
@@ -444,12 +422,26 @@ bool presentWindow(HWND win){
     HDC dc=CreateCompatibleDC(nullptr);void *pixels=nullptr;
     auto image=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&pixels,nullptr,0);
     if(!image){DeleteDC(dc);return false;}
-    auto prev=SelectObject(dc,image);compose(dc,(DWORD*)pixels,s.cx,s.cy,win);
-    POINT from={0,0};BLENDFUNCTION blend={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-    bool result=UpdateLayeredWindow(win,nullptr,nullptr,&s,dc,&from,0,&blend,ULW_ALPHA)!=FALSE;
+    auto prev=SelectObject(dc,image);auto bits=(DWORD*)pixels;
+    compose(dc,bits,s.cx,s.cy,win);
+    bool result=false;
+    if(composedPane(win)){
+        result=(win==board?boardFrame:editFrame).submit(win,bits,s.cx,s.cy);
+    }else{
+        POINT from={0,0};BLENDFUNCTION blend={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+        result=UpdateLayeredWindow(win,nullptr,nullptr,&s,dc,&from,0,&blend,ULW_ALPHA)!=FALSE;
+    }
     SelectObject(dc,prev);DeleteObject(image);DeleteDC(dc);return result;
 }
 bool presentBoard(){return presentWindow(board);}
+// Commit and Present only verify submission, not final desktop visibility.
+bool initialFrame(){
+    if(!aboveIcons(board)||!IsWindowVisible(board))return displayError("VisibleAboveIcons",0);
+    if(!presentBoard())return displayError("VisibleFrame",0);
+    HRESULT hr=gpu.compositor->WaitForCommitCompletion();
+    if(FAILED(hr))return displayError("WaitForCommit",hr);
+    return true;
+}
 void drawEditor(HDC dc,int w){
     if(quick){quickField(dc,0,0,w,true);return;}
     text(dc,symbol,c.accent,editing?L"\uE70F":L"\uE710",12,5,18,30,DT_CENTER);
@@ -497,7 +489,10 @@ void drawPane(HDC dc,bool isEditor,int w,int h){
     drawInput(dc,isEditor?edit:searchBox);
 }
 void paint(HWND w){
-    PAINTSTRUCT ps;BeginPaint(w,&ps);EndPaint(w,&ps);presentWindow(w);
+    PAINTSTRUCT ps={};BeginPaint(w,&ps);
+    EndPaint(w,&ps);
+    if(w==editor&&!drafting)return;
+    if(!presentWindow(w)&&composedPane(w)&&IsWindowVisible(w))ShowWindow(w,SW_HIDE);
 }
 
 void finishEditing(bool preserve=false){
@@ -506,8 +501,7 @@ void finishEditing(bool preserve=false){
     if(quick){overQuick=false;if(preserve)GetWindowTextW(edit,quickDraft,MaxText+1);else quickDraft[0]=0;}
     drafting=quick=blurPending=false;editing=0;composing=false;editorHot=-1;SetWindowTextW(edit,L"");
     if(!wasQuick){EnableWindow(board,TRUE);if(ready)presentBoard();}
-    ShowWindow(editor,SW_HIDE);repaint(board);
-    PostMessageW(board,FixLayer,0,0);
+    ShowWindow(editor,SW_HIDE);editFrame.upload.reset();repaint(board);
 }
 void beginEditing(const Entry *e,bool inlineAdd=false){
     if(drafting||logWin)return;
@@ -518,19 +512,22 @@ void beginEditing(const Entry *e,bool inlineAdd=false){
     int x=inlineAdd?r.left+px(Margin):clamp((r.left+r.right-px(w))/2,mi.rcWork.left,mi.rcWork.right-px(w));
     int y=inlineAdd?r.top+px(QuickY):clamp((r.top+r.bottom-px(h))/2,mi.rcWork.top,mi.rcWork.bottom-px(h));
     if(!editor){
-        if(!CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,EditorClass,L"轻待办",WS_POPUP|WS_CLIPCHILDREN,0,0,px(w),px(h),board,nullptr,app,nullptr)){
+        if(!createPane(EditorClass,0,0,px(w),px(h))){
             warn(board,L"无法打开输入框。");return;
         }
     }
     editing=e?e->id:0;drafting=true;quick=inlineAdd;hover=hotTool=hotAction=-1;
     SetWindowTextW(edit,e?e->text:quick?quickDraft:L"");SetWindowTextW(editor,e?L"编辑待办":L"添加待办");
-    SetWindowPos(editor,nullptr,x,y,px(w),px(h),SWP_NOZORDER|SWP_NOACTIVATE);
+    if(!placePane(editor,x,y,px(w),px(h))){finishEditing();warn(board,L"无法定位桌面输入框。");return;}
     SendMessageW(edit,WM_SETFONT,(WPARAM)(quick?body:entryFont),TRUE);
     int line=cfg.size+8,pad=quick?32:27;
     MoveWindow(edit,px(pad),px((quick?FieldH/2:59)-line/2),px(w-2*pad),px(line),TRUE);
-    presentWindow(editor);
+    if(!presentWindow(editor)){finishEditing();warn(board,L"无法绘制桌面输入框。");return;}
     if(!quick){EnableWindow(board,FALSE);if(ready)presentBoard();}
-    if(ready){ShowWindow(editor,SW_SHOW);SetForegroundWindow(editor);SetFocus(edit);}
+    if(ready){
+        if(!revealPane(editor)){finishEditing();warn(board,L"无法显示桌面输入框。");return;}
+        SetFocus(edit);
+    }
     SendMessageW(edit,EM_SETSEL,quick?GetWindowTextLengthW(edit):0,-1);repaint(editor);repaint(board);
 }
 void changeDay(){
@@ -604,7 +601,12 @@ int editorHit(int x,int y,int w){
 }
 LRESULT CALLBACK editorProc(HWND w,UINT m,WPARAM a,LPARAM b){
     switch(m){
+#ifdef PROBE
+    case WM_NCCREATE:if(((CREATESTRUCTW*)b)->hwndParent!=surface)return FALSE;break;
+#endif
     case WM_CREATE:editor=w;edit=input(w,body);return edit?0:-1;
+    case WM_MOUSEACTIVATE:return MA_ACTIVATE;
+    case WM_CONTEXTMENU:return 0;
     case WM_MOVE:if(drafting&&!quick&&IsWindowVisible(w))presentBoard();break;
     case WM_PAINT:paint(w);return 0;
     case WM_ERASEBKGND:return 1;
@@ -628,7 +630,9 @@ LRESULT CALLBACK editorProc(HWND w,UINT m,WPARAM a,LPARAM b){
         else SetFocus(edit);
         return 0;}
     case WM_CLOSE:finishEditing();return 0;
-    case WM_DESTROY:editor=edit=nullptr;return 0;
+    case WM_DESTROY:
+        editFrame.clear();
+        editor=edit=nullptr;return 0;
     }
     return DefWindowProcW(w,m,a,b);
 }
@@ -714,7 +718,7 @@ LRESULT CALLBACK logProc(HWND w,UINT m,WPARAM a,LPARAM b){
         }
         return 0;}
     case WM_CLOSE:DestroyWindow(w);return 0;
-    case WM_DESTROY:logWin=searchBox=nullptr;logTracking=calendarOpen=false;dateList.clear();EnableWindow(board,TRUE);PostMessageW(board,FixLayer,0,0);return 0;
+    case WM_DESTROY:logWin=searchBox=nullptr;logTracking=calendarOpen=false;dateList.clear();EnableWindow(board,TRUE);return 0;
     }
     return DefWindowProcW(w,m,a,b);
 }
@@ -731,31 +735,11 @@ void showHistory(){
     if(win){presentWindow(win);EnableWindow(board,FALSE);ShowWindow(win,SW_SHOW);SetForegroundWindow(win);}
 }
 
-// Keep a normal, editable top-level tool window. The shell owns it; never
-// reparent Explorer's windows or make the client click-through/topmost.
-HWND desktopSurface(){
-    HWND shell=FindWindowW(L"Progman",nullptr);
-    if(shell&&FindWindowExW(shell,nullptr,L"SHELLDLL_DefView",nullptr))return shell;
-    HWND worker=nullptr;
-    while((worker=FindWindowExW(nullptr,worker,L"WorkerW",nullptr)))
-        if(FindWindowExW(worker,nullptr,L"SHELLDLL_DefView",nullptr))return worker;
-    return shell;
-}
-void settle(){
-    if(!ready||drafting||dockHeld||drag.from>=0||!IsWindow(board))return;
-    HWND surface=desktopSurface();if(!surface)return;
-    HWND shell=FindWindowW(L"Progman",nullptr);
-    if(shell&&GetWindow(board,GW_OWNER)!=shell)SetWindowLongPtrW(board,GWLP_HWNDPARENT,(LONG_PTR)shell);
-    if(IsIconic(board))ShowWindow(board,SW_SHOWNOACTIVATE);
-    else if(!IsWindowVisible(board))ShowWindow(board,SW_SHOWNA);
-    HWND above=GetWindow(surface,GW_HWNDPREV);
-    if(above&&above!=board && !(GetWindowLongPtrW(above,GWL_EXSTYLE)&WS_EX_TOPMOST))
-        SetWindowPos(board,above,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOOWNERZORDER|SWP_NOSENDCHANGING);
-}
 bool tray(DWORD op){
-    NOTIFYICONDATAW n={};n.cbSize=sizeof(n);n.hWnd=board;n.uID=1;
+    NOTIFYICONDATAW n={};n.cbSize=sizeof(n);n.hWnd=controller;n.uID=1;
     n.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;n.hIcon=trayIcon?trayIcon:icon;n.uCallbackMessage=TrayMsg;
-    wcscpy(n.szTip,L"轻待办  ·  左键显示 / 右键设置");return Shell_NotifyIconW(op,&n)!=FALSE;
+    wcscpy(n.szTip,L"轻待办  ·  左键显示 / 右键设置");
+    return Shell_NotifyIconW(op,&n)!=FALSE;
 }
 void saveLayout(){
     if(!ready||IsIconic(board))return;
@@ -814,15 +798,22 @@ template<class Registry> bool upgradeStartup(Registry &reg,const wchar_t *comman
     return toggleStartup(reg,command,Startup::Other,previous);
 }
 #include "dock.h"
+#ifdef PROBE
+int probeOpacityIndex=-1,probeMenuCommand=0,probeMenuCount=0;
+#endif
 void menu(){
     leaveQuick();
     if(logWin){SetForegroundWindow(logWin);return;}
-    if(drafting){SetForegroundWindow(editor);return;}
+    if(drafting){SetFocus(edit);return;}
     HMENU m=CreatePopupMenu();
     auto option=[m](int id,const wchar_t *s,bool check=false){AppendMenuW(m,check?MF_CHECKED:MF_STRING,id,s);};
     if(collapsed)option(7,L"展开今日待办");
     option(1,L"锁定位置和大小",cfg.locked);option(2,L"待办历史");
+#ifdef PROBE
+    Startup state=Startup::Off;
+#else
     UserRun reg;wchar_t command[MAX_PATH]={},previous[MAX_PATH]={};Startup state=startupCommand(command)?readStartup(reg,command,previous):Startup::Error;
+#endif
     option(6,state==Startup::Other?L"开机自启动（切换到当前版本）":L"开机自启动",state==Startup::On);
     option(8,L"在程序目录生成快捷方式");AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     option(3,L"深色外观",cfg.night);
@@ -832,20 +823,32 @@ void menu(){
     for(int i=0;i<4;++i)AppendMenuW(sizes,cfg.size==14+i*2?MF_CHECKED:MF_STRING,20+i,i==0?L"小":i==1?L"标准":i==2?L"大":L"特大");
     AppendMenuW(m,MF_POPUP,(UINT_PTR)opacity,L"背景不透明度");AppendMenuW(m,MF_POPUP,(UINT_PTR)sizes,L"文字大小");
     option(4,L"重置位置和大小");AppendMenuW(m,MF_SEPARATOR,0,nullptr);option(5,L"退出轻待办");
-    POINT p;GetCursorPos(&p);SetForegroundWindow(board);
-    int k=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,board,nullptr);DestroyMenu(m);
+#ifdef PROBE
+    ++probeMenuCount;
+    int k=probeOpacityIndex<0?probeMenuCommand:(int)GetMenuItemID(opacity,probeOpacityIndex);
+    if(GetMenuState(m,k,MF_BYCOMMAND)==(UINT)-1)k=0;
+#else
+    POINT p;GetCursorPos(&p);SetForegroundWindow(controller);
+    int k=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,controller,nullptr);
+#endif
+    DestroyMenu(m);
+    PostMessageW(controller,WM_NULL,0,0);
+    if(!IsWindow(board)||!k)return;
     if(k==1)lock();else if(k==2)showHistory();else if(k==3){cfg.night=!cfg.night;theme();}
-    else if(k==4){showBoard();RECT r=getLayout(true);SetWindowPos(board,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);}
+    else if(k==4){showBoard();RECT r=getLayout(true);placePane(board,r.left,r.top,r.right-r.left,r.bottom-r.top);}
     else if(k==5){SendMessageW(board,WM_CLOSE,0,0);return;}
+#ifndef PROBE
     else if(k==6){
         if(state==Startup::Other&&!liteCommand(previous))warn(board,L"启动项内容无法识别为轻待办，未覆盖。请检查 Windows 启动设置。");
         else if(!toggleStartup(reg,command,state,previous))warn(board,L"无法确认启动项已更新，请检查权限或重新打开菜单。");
-    }else if(k==7)showBoard();
+    }
     else if(k==8&&!localShortcut(ini,true))warn(board,L"无法创建快捷方式，请检查同名文件或目录权限。");
+#endif
+    else if(k==7)showBoard();
     else if(k>=10&&k<=17)cfg.alpha=levels[k-10];
     else if(k>=20&&k<=23){cfg.size=14+2*(k-20);fonts();}
     if(k==3||k==4||k>=10)saveLayout();
-    repaint(board);PostMessageW(board,FixLayer,0,0);
+    repaint(board);
 }
 int rowAt(int y){int j=(y-Top)/Row;return y>=Top&&j<visible()&&j+first<order.count?j:-1;}
 bool canDragRow(int x,int y){return !collapsed&&x>=5&&x<actionStart(width(board))&&rowAt(y)>=0;}
@@ -907,20 +910,44 @@ void nextMidnight(){
     unsigned ms=((24-t.wHour)*3600-t.wMinute*60-t.wSecond)*1000u-t.wMilliseconds;
     SetTimer(board,1,ms+150,nullptr);
 }
+// Resume notifications can arrive together, before the shell and graphics driver
+// are ready. Reuse the existing children (including a folded badge or a draft).
+constexpr UINT_PTR WakeTimer=7;
+int wakeAttempts=0;
+bool restoreAfterWake(){
+    if(!attachedPane(board)||!IsWindowVisible(surface)||IsHungAppWindow(surface))return false;
+    BOOL valid=FALSE;
+    if(!gpu.compositor.p||FAILED(gpu.device->GetDeviceRemovedReason())||
+       FAILED(gpu.compositor->CheckDeviceState(&valid))||!valid){
+        editFrame.clear();boardFrame.clear();gpu.stop();
+    }
+    if(!presentBoard()||!revealPane(board))return false;
+    if(drafting&&(!presentWindow(editor)||!revealPane(editor)))return false;
+    return IsWindowVisible(board)&&(!drafting||IsWindowVisible(editor));
+}
+void wakeTick(){
+    KillTimer(board,WakeTimer);
+    if(!wakeAttempts)return;
+    --wakeAttempts;
+    if(restoreAfterWake()||!wakeAttempts||!SetTimer(board,WakeTimer,1500,nullptr))wakeAttempts=0;
+}
 LRESULT CALLBACK boardProc(HWND w,UINT m,WPARAM a,LPARAM b){
-    if(explorerMsg&&m==explorerMsg){tray(NIM_ADD);SetTimer(w,3,800,nullptr);return 0;}
+    if(explorerMsg&&m==explorerMsg){tray(NIM_ADD);return 0;}
     if(collapsed&&m==WM_NCHITTEST)return HTCLIENT;
     if(collapsed&&badgeMessage(w,m,b))return 0;
     int x=dip(GET_X_LPARAM(b)),y=dip(GET_Y_LPARAM(b));
     switch(m){
+#ifdef PROBE
+    case WM_NCCREATE:if(((CREATESTRUCTW*)b)->hwndParent!=surface)return FALSE;break;
+#endif
     case WM_CREATE:board=w;return 0;
     case WM_MOVE:if(drafting&&!quick)repaint(w);break;
     case WM_PAINT:paint(w);return 0;
     case WM_ERASEBKGND:return 1;
     case WM_CTLCOLOREDIT:return editColors(a);
     case WM_TIMER:
+        if(a==WakeTimer){wakeTick();return 0;}
         if(a==1){changeDay();nextMidnight();}
-        if(a==3){KillTimer(w,3);settle();}
         if(a==5){KillTimer(w,5);justAdded=0;repaint(w);}
         if(a==4&&drag.active&&drag.scroll){
             int next=clamp(drag.to+drag.scroll,0,order.count-1);
@@ -929,21 +956,22 @@ LRESULT CALLBACK boardProc(HWND w,UINT m,WPARAM a,LPARAM b){
             }
         }
         return 0;
-    case WM_TIMECHANGE:case WM_POWERBROADCAST:changeDay();nextMidnight();SetTimer(w,3,400,nullptr);return TRUE;
-    case WM_DISPLAYCHANGE:{RECT r=getLayout(false);SetWindowPos(w,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_NOZORDER);SetTimer(w,3,400,nullptr);return 0;}
+    case WM_POWERBROADCAST:
+        if(a==PBT_APMRESUMEAUTOMATIC||a==PBT_APMRESUMESUSPEND||a==PBT_APMRESUMECRITICAL){
+            wakeAttempts=3;
+            if(!SetTimer(w,WakeTimer,750,nullptr))wakeTick();
+        }else if(a==PBT_APMSUSPEND){KillTimer(w,WakeTimer);wakeAttempts=0;}
+        [[fallthrough]];
+    case WM_TIMECHANGE:changeDay();nextMidnight();return TRUE;
+    case WM_DISPLAYCHANGE:{RECT r=getLayout(false);placePane(w,r.left,r.top,r.right-r.left,r.bottom-r.top);return 0;}
     case WM_SYSCOMMAND:
-        if((a&0xfff0)==SC_MINIMIZE || (cfg.locked && ((a&0xfff0)==SC_MOVE || (a&0xfff0)==SC_SIZE)))return 0;
+        if(cfg.locked && ((a&0xfff0)==SC_MOVE || (a&0xfff0)==SC_SIZE))return 0;
         break;
     case WM_SIZE:
-        if(a==SIZE_MINIMIZED){if(ready)PostMessageW(w,FixLayer,0,0);return 0;}
+        if(a==SIZE_MINIMIZED)return 0;
         first=clamp(first,0,maxFirst());repaint(w);return 0;
-    case WM_SHOWWINDOW:if(!a && ready)SetTimer(w,3,140,nullptr);break;
-    case WM_ACTIVATE:if(ready)PostMessageW(w,FixLayer,0,0);break;
-    case WM_MOUSEACTIVATE:if(LOWORD(b)==HTCLIENT){
-        POINT p;GetCursorPos(&p);ScreenToClient(w,&p);
-        if(collapsed||(!quick&&canDragRow(dip(p.x),dip(p.y))))return MA_ACTIVATE;
-        return MA_NOACTIVATE;
-    }break;
+    case WM_MOUSEACTIVATE:return quick?MA_NOACTIVATE:MA_ACTIVATE;
+    case WM_CONTEXTMENU:return 0;
     case WM_SETCURSOR:if(LOWORD(b)==HTCLIENT&&!collapsed){
         POINT p;if(!GetCursorPos(&p)||!ScreenToClient(w,&p))break;
         if(auto hand=rowCursor(dip(p.x),dip(p.y))){if(ready)SetCursor(hand);return TRUE;}
@@ -968,7 +996,7 @@ LRESULT CALLBACK boardProc(HWND w,UINT m,WPARAM a,LPARAM b){
         }break;
     case WM_CAPTURECHANGED:pressed={};stopDrag();if(resizing){resizing=false;saveLayout();}return 0;
     case WM_CANCELMODE:stopDrag();break;
-    case WM_EXITSIZEMOVE:saveLayout();PostMessageW(w,FixLayer,0,0);return 0;
+    case WM_EXITSIZEMOVE:saveLayout();return 0;
     case WM_NCRBUTTONUP:case WM_RBUTTONUP:if(drag.from>=0)stopDrag();else menu();return 0;
     case WM_MOUSEMOVE:
         if(drag.from>=0){dragTo(y);return 0;}
@@ -989,7 +1017,6 @@ LRESULT CALLBACK boardProc(HWND w,UINT m,WPARAM a,LPARAM b){
             if(db.last!=before&&y>=Top)return 0;
         }
         if(canDragRow(x,y)){
-            if(ready&&GetForegroundWindow()!=w)SetForegroundWindow(w);
             SetCapture(w);
             if(GetCapture()==w){
                 drag.from=drag.to=first+rowAt(y);drag.startY=y;
@@ -1008,7 +1035,7 @@ LRESULT CALLBACK boardProc(HWND w,UINT m,WPARAM a,LPARAM b){
         if(resizing){ReleaseCapture();return 0;}
         if(drag.from>=0){
             dragTo(y);bool changed=drag.active&&drag.from!=drag.to;
-            bool ok=!changed||saveOrder();stopDrag();if(changed)refresh();PostMessageW(w,FixLayer,0,0);
+            bool ok=!changed||saveOrder();stopDrag();if(changed)refresh();
             if(!ok)warn(w,L"无法保存排序，已保留原顺序。请检查目录权限。");
             return 0;
         }
@@ -1016,27 +1043,40 @@ LRESULT CALLBACK boardProc(HWND w,UINT m,WPARAM a,LPARAM b){
         if(down.code>=0&&down.code==up.code&&down.id==up.id)onClick(up);
         return 0;}
     case SaveText:submit();return 0;
-    case FixLayer:settle();return 0;
     case TrayMsg:
-        if(b==WM_RBUTTONUP)menu();else if(b==WM_LBUTTONUP){if(logWin)SetForegroundWindow(logWin);else if(drafting)SetForegroundWindow(editor);else showBoard();}return 0;
+        if(b==WM_RBUTTONUP)menu();else if(b==WM_LBUTTONUP){if(logWin)SetForegroundWindow(logWin);else if(drafting)SetFocus(edit);else showBoard();}return 0;
     case WM_CLOSE:
         if(logWin){SetForegroundWindow(logWin);return 0;}
-        if(drafting){SetForegroundWindow(editor);return 0;}
-        if(*quickDraft&&MessageBoxW(w,L"快捷输入里有未保存的文字，仍要退出吗？",L"今日待办",MB_OKCANCEL|MB_DEFBUTTON2)!=IDOK)return 0;
+        if(drafting){SetFocus(edit);return 0;}
+        if(*quickDraft&&MessageBoxW(controller,L"快捷输入里有未保存的文字，仍要退出吗？",L"今日待办",MB_OKCANCEL|MB_DEFBUTTON2)!=IDOK)return 0;
         saveLayout();DestroyWindow(w);return 0;
-    case WM_DESTROY:if(ready)tray(NIM_DELETE);ready=false;PostQuitMessage(0);return 0;
+    case WM_DESTROY:
+        KillTimer(w,WakeTimer);wakeAttempts=0;
+        if(ready)tray(NIM_DELETE);
+        ready=false;
+        if(editor)DestroyWindow(editor);
+        boardFrame.clear();
+        PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,m,a,b);
 }
 bool setup(){
-    app=GetModuleHandleW(nullptr);SetProcessDPIAware();dpi=GetDpiForSystem();
+    app=GetModuleHandleW(nullptr);dpi=GetDpiForSystem();
     icon=LoadIconW(app,MAKEINTRESOURCEW(1));if(!icon)icon=LoadIconW(nullptr,IDI_APPLICATION);
     WNDCLASSW wc={};wc.hInstance=app;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=icon;
     wc.style=CS_DBLCLKS;wc.lpszClassName=ClassName;wc.lpfnWndProc=boardProc;if(!RegisterClassW(&wc))return false;
     wc.style=0;wc.lpszClassName=EditorClass;wc.lpfnWndProc=editorProc;if(!RegisterClassW(&wc))return false;
-    wc.lpszClassName=HistoryClass;wc.lpfnWndProc=logProc;return RegisterClassW(&wc)!=0;
+    wc.lpszClassName=HistoryClass;wc.lpfnWndProc=logProc;if(!RegisterClassW(&wc))return false;
+    wc.lpszClassName=L"LiteTodo.Control";wc.lpfnWndProc=controlProc;if(!RegisterClassW(&wc))return false;
+    controller=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,L"",WS_POPUP,0,0,0,0,nullptr,nullptr,app,nullptr);
+    return controller!=nullptr;
 }
-bool createBoard(RECT r,HWND owner){
+bool createBoard(RECT r){
+    surface=desktopSurface();POINT pt={r.left,r.top};
+    if(!surface)return displayError("DesktopHost",0);
+    if(IsHungAppWindow(surface))return displayError("HostNotResponding",0);
+    if(!gpu.start())return false;
+    if(!ScreenToClient(surface,&pt))return displayError("HostCoordinates",GetLastError());
     fonts();theme();
     badgeIcon=(HICON)LoadImageW(app,MAKEINTRESOURCEW(1),IMAGE_ICON,px(Badge),px(Badge),LR_DEFAULTCOLOR);
     trayIcon=(HICON)LoadImageW(app,MAKEINTRESOURCEW(1),IMAGE_ICON,px(16),px(16),LR_DEFAULTCOLOR);
@@ -1047,12 +1087,13 @@ bool createBoard(RECT r,HWND owner){
         if(heldHand)DestroyCursor(heldHand);
         openHand=heldHand=LoadCursorW(nullptr,IDC_HAND);
     }
-    HWND w=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,ClassName,L"轻待办",WS_POPUP|WS_CLIPCHILDREN,
-        r.left,r.top,r.right-r.left,r.bottom-r.top,owner,nullptr,app,nullptr);
-    if(!w)return false;
+    HWND w=createPane(ClassName,pt.x,pt.y,r.right-r.left,r.bottom-r.top);
+    if(!attachedPane(w))return false;
     refresh();return presentBoard();
 }
 void release(){
+    editFrame.clear();boardFrame.clear();gpu.stop();
+    if(controller)DestroyWindow(controller);
     db.close();order.clear();fonts(true);DeleteObject(fieldBrush);
     if(badgeIcon)DestroyIcon(badgeIcon);
     if(trayIcon)DestroyIcon(trayIcon);
@@ -1063,15 +1104,26 @@ int WINAPI WinMain(HINSTANCE,HINSTANCE,LPSTR,int){
     if(!setup())return 1;
     DWORD len=GetModuleFileNameW(nullptr,journal,MAX_PATH);if(!len||len>MAX_PATH-22){warn(nullptr,L"请放到路径较短的可写目录。");return 1;}
     auto name=wcsrchr(journal,L'\\');if(!name)return 1;name[1]=0;
+    if(integrityOf(GetCurrentProcess())<SECURITY_MANDATORY_MEDIUM_RID){
+        warn(nullptr,L"当前进程完整性级别过低，无法正常挂载桌面。请从普通应用目录运行轻待办，无需管理员权限。");return 1;
+    }
     wcscpy(ini,journal);wcscat(ini,L"layout-v2.ini");wcscpy(sortFile,journal);wcscat(sortFile,L"order-v1.dat");wcscat(journal,L"tasks.tsv");
     if(!db.open(journal,today())){
         bool busy=GetLastError()==ERROR_SHARING_VIOLATION;db.close();
-        warn(nullptr,busy?L"轻待办已经运行，或数据文件正被占用。请查看桌面和系统托盘。":L"无法读写 tasks.tsv，或记录不完整。为保护数据，已停止启动。请检查目录权限并备份原文件。");return 1;
+        warn(nullptr,busy?L"轻待办已经运行，或数据文件正被占用。请查看桌面和系统托盘。":L"无法读写待办文件，或记录不完整。为保护数据，已停止启动。请检查目录权限并备份原文件。");return 1;
     }
-    if(!loadOrder())warn(nullptr,L"无法读取排序文件。本次按默认顺序显示，待办和历史不受影响。");
-    if(!createBoard(getLayout(false),FindWindowW(L"Progman",nullptr))){db.close();warn(nullptr,L"无法创建桌面窗口。");return 1;}
+    if(!importLegacyOrder())warn(nullptr,L"未能将旧排序并入待办。请保留旧排序文件，检查文件和磁盘空间后再迁移。");
+    if(!createBoard(getLayout(false))){
+        if(IsWindow(board))DestroyWindow(board);
+        release();warn(nullptr,L"无法创建或绘制桌面面板，轻待办已退出。请在桌面加载完成后重试。");
+        return 1;
+    }
     explorerMsg=RegisterWindowMessageW(L"TaskbarCreated");ready=true;
-    showBoard();tray(NIM_ADD);nextMidnight();SetTimer(board,3,1800,nullptr);
+    bool shown=showBoard(),submitted=shown&&initialFrame();
+    if(!submitted||!tray(NIM_ADD)){
+        DestroyWindow(board);release();warn(nullptr,L"无法显示桌面面板或托盘退出入口，本次已退出。");return 1;
+    }
+    nextMidnight();
     UserRun reg;wchar_t command[MAX_PATH]={};
     if(startupCommand(command)&&!upgradeStartup(reg,command))warn(board,L"无法确认自启动已切换。请用右键菜单重试。");
     if(!localShortcut(ini,false))warn(board,L"同目录快捷方式未能生成，可稍后从右键菜单重试。待办不受影响。");

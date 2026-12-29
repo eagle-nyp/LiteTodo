@@ -3,6 +3,9 @@ bin/
 tasks.tsv*
 order-v1.dat*
 layout-v2.ini*
+trial*-tasks.tsv*
+trial*-order-v1.dat*
+trial*-layout-v2.ini*
 *.lnk
 *.log
 *.tmp

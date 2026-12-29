@@ -37,6 +37,22 @@ int main(){
     CHECK(GetFileSizeEx(s.file,&length));s.close();CHECK(!s.open(test,20990101));
     CHECK(!s.commit('N',0,L"not allowed",now));CHECK(GetFileSizeEx(s.file,&after)&&after.QuadPart==length.QuadPart);
     s.close();CHECK(DeleteFileW(test));
+    // Cross multiple order chunks and the 32 KiB input buffer. Reordering must
+    // neither insert tasks into history nor change the next ID.
+    CHECK(GetTempFileNameW(temp,L"ltt",0,test)&&s.open(test,dayOf(now)));
+    for(int i=0;i<2*OrderChunk+1;i++)CHECK(s.commit('N',0,L"模拟清单",now));
+    CHECK(!s.hasOrder);
+    for(int i=0;i<32;i++)CHECK(s.writeOrder(s.active.v,s.active.count));
+    Entry first=s.active.v[0];s.active.v[0]=s.active.v[s.active.count-1];s.active.v[s.active.count-1]=first;
+    CHECK(s.writeOrder(s.active.v,s.active.count));
+    CHECK(s.commit('D',2,nullptr,now)&&s.commit('N',0,L"新事项",now));
+    s.close();CHECK(s.open(test,dayOf(now))&&s.hasOrder);
+    CHECK(s.last==2*OrderChunk+2&&s.find(s.last)==s.active.count-1&&s.find(1)==s.active.count-2&&s.find(2)<0&&s.find(s.last-1)==0);
+    CHECK(h.load(s,0)&&h.total==1&&h.rows[0].item.id==2);
+    const char partial[]="@order\t1,3,\r\n";
+    CHECK(s.append(partial,sizeof(partial)-1));s.close();
+    CHECK(!s.open(test,dayOf(now))&&!s.safe&&!s.writeOrder(s.active.v,s.active.count));
+    s.close();CHECK(DeleteFileW(test));
     CHECK(GetTempFileNameW(temp,L"ltt",0,test));
     HANDLE sample=CreateFileW(test,GENERIC_WRITE,0,nullptr,TRUNCATE_EXISTING,0,nullptr);
     CHECK(sample!=INVALID_HANDLE_VALUE);

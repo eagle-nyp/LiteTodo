@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Each committed line contains a local timestamp and a full task snapshot.
+// Task events carry a timestamp and snapshot. @order rows carry only IDs.
 // Replaying requires only today's completed rows and the unfinished rows.
 constexpr int MaxText = 500;
 constexpr int MaxLine = MaxText*4+100;
@@ -53,11 +53,28 @@ static bool decode(char *line, Event &e) {
     e.date=dayOf(st);e.time=h*10000+mi*100+s;
     return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,line+n,-1,e.item.text,MaxText+1)>1;
 }
+// A trailing comma requires another @order line. Keep each line bounded,
+// even for a long list, and retain only the latest snapshot on startup.
+constexpr int OrderChunk=128;
+constexpr int MaxOrder=4194302;
+static bool readOrderLine(const char *p,bool &more,Buffer<unsigned> *ids){
+    if(ids&&!more)ids->count=0;
+    for(int i=0;i<OrderChunk;i++){
+        if(*p<'1'||*p>'9')return false;
+        char *end;unsigned long id=strtoul(p,&end,10);
+        if(id>=MAXDWORD||(*end&&*end!=','))return false;
+        if(ids&&(ids->count>=MaxOrder||!ids->push(id)))return false;
+        more=*end==',';
+        if(!more||!end[1])return true;
+        p=end+1;
+    }
+    return false;
+}
 struct Store {
     HANDLE file=INVALID_HANDLE_VALUE;
     Buffer<Entry> active;
     unsigned last=0, day=0;
-    bool safe=false;
+    bool safe=false,hasOrder=false;
     int find(unsigned id) const {
         for(int i=active.count-1;i>=0;--i) if(active.v[i].id==id)return i;
         return -1;
@@ -75,18 +92,20 @@ struct Store {
         else if(!active.push(t))return false;
         return true;
     }
-    template<typename Visitor> bool scan(Visitor visit) {
+    template<typename Visitor> bool scan(Visitor visit,Buffer<unsigned> *ids=nullptr) {
         LARGE_INTEGER zero={};
         if(!SetFilePointerEx(file,zero,nullptr,FILE_BEGIN))return false;
-        char buf[32768],line[MaxLine]; int len=0; DWORD got;
+        char buf[32768],line[MaxLine]; int len=0; DWORD got;bool more=false;
         for(;;) {
             if(!ReadFile(file,buf,sizeof(buf),&got,nullptr))return false;
-            if(!got)return len==0; // do not append onto a truncated record
+            if(!got)return len==0&&!more; // do not append onto a truncated record
             for(DWORD i=0;i<got;++i) {
                 if(buf[i]=='\n') {
                     if(len && line[len-1]=='\r')--len;
                     line[len]=0; Event e={};
-                    if(!decode(line,e)||!visit(e))return false;
+                    if(!strncmp(line,"@order\t",7)){
+                        if(!readOrderLine(line+7,more,ids))return false;
+                    }else if(more||!decode(line,e)||!visit(e))return false;
                     len=0;
                 } else {
                     if(!buf[i] || len>=MaxLine-1)return false;
@@ -96,15 +115,64 @@ struct Store {
         }
     }
     bool open(const wchar_t *path,unsigned dt) {
-        day=dt;last=0;
+        day=dt;last=0;hasOrder=false;
         file=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file==INVALID_HANDLE_VALUE)return false;
-        safe=scan([this](const Event &e){return apply(e);});
+        Buffer<unsigned> ids;
+        safe=scan([this](const Event &e){return apply(e);},&ids);
+        if(safe&&ids.count){hasOrder=true;safe=applyOrder(ids.v,ids.count);}
+        ids.clear();
         return safe;
     }
     void close() {
         if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
         file=INVALID_HANDLE_VALUE;active.clear();safe=false;
+    }
+    bool append(const char *data,DWORD bytes){
+        DWORD wrote=0;LARGE_INTEGER zero={},end;
+        if(!safe||!SetFilePointerEx(file,zero,&end,FILE_END))return false;
+        if(WriteFile(file,data,bytes,&wrote,nullptr)&&wrote==bytes&&FlushFileBuffers(file))return true;
+        if(!SetFilePointerEx(file,end,nullptr,FILE_BEGIN)||!SetEndOfFile(file)||!FlushFileBuffers(file))safe=false;
+        return false;
+    }
+    // Active rows are stored bottom-first. Commit the entire drag in one write.
+    bool writeOrder(const Entry *rows,int n){
+        if(!safe||n<=0||n!=active.count||n>MaxOrder)return false;
+        size_t cap=size_t(n)*11+((n+OrderChunk-1)/OrderChunk)*9+1;
+        char *data=(char*)malloc(cap);if(!data)return false;
+        size_t used=0;
+        for(int i=0;i<n;i++){
+            if(i%OrderChunk==0){memcpy(data+used,"@order\t",7);used+=7;}
+            int len=snprintf(data+used,cap-used,"%u",rows[n-1-i].id);
+            if(len<=0||len>10){free(data);return false;}
+            used+=len;
+            if(i+1<n)data[used++]=',';
+            if((i+1)%OrderChunk==0||i+1==n){data[used++]='\r';data[used++]='\n';}
+        }
+        bool ok=append(data,(DWORD)used);free(data);
+        if(ok)hasOrder=true;
+        return ok;
+    }
+    // Rank IDs instead of repeatedly moving 1 KiB text records. Ignore removed
+    // tasks, and leave newer tasks ahead of the saved order.
+    bool applyOrder(const unsigned *ids,int n){
+        int count=active.count;if(!count||!n)return true;
+        struct Rank {unsigned id;int pos;};
+        auto compare=[](const void *a,const void *b){
+            auto x=((const Rank*)a)->id,y=((const Rank*)b)->id;return (x>y)-(x<y);
+        };
+        auto lookup=(Rank*)malloc(count*sizeof(Rank));auto rows=(Entry*)malloc(count*sizeof(Entry));
+        if(!lookup||!rows){free(lookup);free(rows);return false;}
+        for(int i=0;i<count;i++)lookup[i]={active.v[i].id,i};
+        qsort(lookup,count,sizeof(Rank),compare);
+        int k=0;
+        for(int j=n-1;j>=0;j--){
+            Rank key={ids[j],0};auto match=(Rank*)bsearch(&key,lookup,count,sizeof(Rank),compare);
+            if(!match||match->pos<0)continue;
+            auto &src=active.v[match->pos];rows[k++]=src;src.id=0;match->pos=-1;
+        }
+        for(int i=0;i<count;i++)if(active.v[i].id)rows[k++]=active.v[i];
+        free(lookup);free(active.v);active.v=rows;active.cap=count;return true;
     }
     bool commit(char op,unsigned id,const wchar_t *text,const SYSTEMTIME &when) {
         if(!safe)return false;
@@ -134,13 +202,7 @@ struct Store {
         int m=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,e.item.text,-1,line+n,MaxLine-n-2,nullptr,nullptr);
         if(m<=1)return false;
         n+=m-1;line[n++]='\r';line[n++]='\n';
-        DWORD wrote=0;LARGE_INTEGER zero={},end;
-        if(!SetFilePointerEx(file,zero,&end,FILE_END))return false;
-        if(!WriteFile(file,line,n,&wrote,nullptr)||wrote!=(DWORD)n||!FlushFileBuffers(file)) {
-            if(!SetFilePointerEx(file,end,nullptr,FILE_BEGIN)||!SetEndOfFile(file)||!FlushFileBuffers(file))safe=false;
-            return false;
-        }
-        return apply(e);
+        return append(line,(DWORD)n)&&apply(e);
     }
 };
 

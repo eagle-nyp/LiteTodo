@@ -1,5 +1,5 @@
-// Test-only harness. Never shows a window, binds to the shell or registers a
-// tray icon. The DIB is rendered directly from synthetic data, not the screen.
+// Test-only harness. Hidden or off-screen synthetic windows only. No Explorer
+// parent or tray registration. DIBs come from synthetic data, not the screen.
 void measure(const char *label){
     PROCESS_MEMORY_COUNTERS_EX pm={};pm.cb=sizeof(pm);
     if(!GetProcessMemoryInfo(GetCurrentProcess(),(PROCESS_MEMORY_COUNTERS*)&pm,sizeof(pm)))return;
@@ -75,16 +75,18 @@ void pressAt(int x,int y){
 }
 #define ASSERT_UI(x) do { if(!(x)){printf("FAIL %d %s err=%lu\n",__LINE__,#x,GetLastError());return 1;} } while(0)
 int launchChecks(const wchar_t *tmp){
-    const wchar_t target[]=L"\"C:\\便携 软件\\LiteTodo-1.0.1.exe\"",old[]=L"\"D:\\已移动\\LiteTodo-0.3.exe\"";
+    const wchar_t target[]=L"\"C:\\便携 软件\\LiteTodo-1.1.0.exe\"",old[]=L"\"D:\\已移动\\LiteTodo-1.0.4.exe\"";
     FakeRun r;ASSERT_UI(upgradeStartup(r,target)&&!r.writes);
     wcscpy(r.value,old);r.denied=true;ASSERT_UI(!upgradeStartup(r,target)&&!wcscmp(r.value,old));
     r.denied=false;ASSERT_UI(upgradeStartup(r,target)&&r.writes==1&&!wcscmp(r.value,target));
     ASSERT_UI(upgradeStartup(r,target)&&r.writes==1);
-    wcscpy(r.value,L"\"D:\\another\\LiteTodo-1.0.0.exe\"");
+    wcscpy(r.value,L"\"D:\\another\\LiteTodo-1.0.13.exe\"");
     ASSERT_UI(!toggleStartup(r,target,Startup::Other,old)&&r.writes==1);
     ASSERT_UI(upgradeStartup(r,target)&&r.writes==2);
-    ASSERT_UI(!liteCommand(L"\"D:\\other\\LiteTodo-1.0.1.exe\"",true));
-    wcscpy(r.value,L"\"D:\\other\\LiteTodo-1.0.2.exe\"");
+    ASSERT_UI(!liteCommand(L"\"D:\\other\\LiteTodo-1.1.0.exe\"",true));
+    ASSERT_UI(!liteCommand(L"\"D:\\other\\LiteTodo-1.2.0.exe\"",true));
+    ASSERT_UI(!liteCommand(L"\"D:\\other\\LiteTodo-1.0.11-trial.exe\""));
+    wcscpy(r.value,L"\"D:\\other\\LiteTodo-1.1.1.exe\"");
     ASSERT_UI(upgradeStartup(r,target)&&r.writes==2);
     wchar_t previous[MAX_PATH];wcscpy(previous,r.value);
     ASSERT_UI(toggleStartup(r,target,Startup::Other,previous)&&r.writes==3);
@@ -95,7 +97,7 @@ int launchChecks(const wchar_t *tmp){
     wchar_t dir[MAX_PATH],exe[MAX_PATH],path[MAX_PATH],settings[MAX_PATH],extra[MAX_PATH],self[MAX_PATH];
     ASSERT_UI(wcslen(tmp)<MAX_PATH-60&&GetModuleFileNameW(nullptr,self,MAX_PATH));
     swprintf(dir,MAX_PATH,L"%ls快捷 验证\\",tmp);ASSERT_UI(CreateDirectoryW(dir,nullptr));
-    swprintf(exe,MAX_PATH,L"%lsLiteTodo-1.0.1.exe",dir);ASSERT_UI(CopyFileW(self,exe,TRUE));
+    swprintf(exe,MAX_PATH,L"%lsLiteTodo-1.1.0.exe",dir);ASSERT_UI(CopyFileW(self,exe,TRUE));
     swprintf(path,MAX_PATH,L"%ls轻待办.lnk",dir);swprintf(extra,MAX_PATH,L"%ls轻待办 (2).lnk",dir);
     swprintf(settings,MAX_PATH,L"%lslayout-v2.ini",dir);
     ASSERT_UI(WritePrivateProfileStringW(L"Board",L"layout",L"unchanged",settings));
@@ -115,11 +117,33 @@ int launchChecks(const wchar_t *tmp){
     CoUninitialize();
     wchar_t third[MAX_PATH],other[MAX_PATH];shortcutPath(third,dir,3);
     ASSERT_UI(ensureLocalLink(settings,exe,true)&&GetFileAttributesW(third)==INVALID_FILE_ATTRIBUTES);
-    swprintf(other,MAX_PATH,L"%lsLiteTodo-1.0.2.exe",dir);ASSERT_UI(CopyFileW(self,other,TRUE));
+    swprintf(other,MAX_PATH,L"%lsLiteTodo-1.0.7.exe",dir);ASSERT_UI(CopyFileW(self,other,TRUE));
     ASSERT_UI(ensureLocalLink(settings,other,false)&&GetFileAttributesW(third)!=INVALID_FILE_ATTRIBUTES);
     ASSERT_UI(GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(extra)!=INVALID_FILE_ATTRIBUTES);
     ASSERT_UI(GetPrivateProfileStringW(L"Board",L"layout",L"",buf,MAX_PATH,settings)&&!wcscmp(buf,L"unchanged"));
     printf("PASS: Windows .lnk target, icon, working directory, move, regenerate, collision, layout preserved\n");return 0;
+}
+int migrationChecks(const wchar_t *tmp){
+    SYSTEMTIME now;GetLocalTime(&now);unsigned day=dayOf(now);
+    ASSERT_UI(db.open(journal,day));
+    for(int i=0;i<4;i++)ASSERT_UI(db.commit('N',0,L"迁移测试",now));
+    ASSERT_UI(db.commit('D',2,nullptr,now)&&db.commit('C',3,nullptr,now));
+    unsigned legacy[]={0x314f544c,3,1,2,3};DWORD bytes=0;
+    HANDLE f=CreateFileW(sortFile,GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr);
+    ASSERT_UI(f!=INVALID_HANDLE_VALUE&&WriteFile(f,legacy,sizeof(legacy),&bytes,nullptr)&&bytes==sizeof(legacy));
+    CloseHandle(f);
+    LARGE_INTEGER before,after;
+    ASSERT_UI(importLegacyOrder()&&db.hasOrder&&db.find(4)==2&&db.find(1)==1&&db.find(3)==0);
+    ASSERT_UI(GetFileSizeEx(db.file,&before));db.close();
+    ASSERT_UI(db.open(journal,day)&&importLegacyOrder()&&GetFileSizeEx(db.file,&after)&&before.QuadPart==after.QuadPart);
+    ASSERT_UI(db.find(4)==2&&db.find(1)==1&&db.find(3)==0);
+    ASSERT_UI(DeleteFileW(sortFile));db.close();
+    wchar_t copy[MAX_PATH];ASSERT_UI(GetTempFileNameW(tmp,L"mov",0,copy)&&CopyFileW(journal,copy,FALSE));
+    ASSERT_UI(db.open(copy,day)&&db.hasOrder&&db.find(1)==1&&db.find(4)==2&&db.find(3)==0);
+    ASSERT_UI(history.load(db,0)&&history.total==2&&history.rows[0].op=='C'&&history.rows[1].op=='D');
+    db.close();ASSERT_UI(db.open(copy,day+1)&&db.active.count==2&&db.find(1)==0&&db.find(4)==1);
+    db.close();ASSERT_UI(DeleteFileW(copy)&&DeleteFileW(journal));
+    printf("PASS: one-time legacy import, data-only transfer, original order, history and next day\n");return 0;
 }
 int interactionChecks(){
     ASSERT_UI(change('N',0,L"挑选周末的照片")&&change('N',0,L"核对实验器材")&&change('N',0,L"准备明天的教案"));
@@ -165,7 +189,7 @@ int interactionChecks(){
     printf("text drag=%d; panel centered=%d; blur saved=%d\n",moved,centered,saved);
     ASSERT_UI(render(L"saved05.bmp"));
     SendMessageW(editor,WM_ACTIVATE,WA_INACTIVE,0);ASSERT_UI(db.active.count==4);
-    db.close();ASSERT_UI(db.open(journal,today())&&loadOrder());refresh();
+    db.close();ASSERT_UI(db.open(journal,today())&&db.hasOrder);refresh();
     auto id=[](int j){return db.active.v[order.v[j]].id;};
     ASSERT_UI(id(0)==4&&id(1)==1&&id(2)==3&&id(3)==2&&!wcscmp(db.active.v[order.v[0]].text,L"打印周五的课堂练习"));
     lock();SendMessageW(board,WM_LBUTTONDOWN,MK_LBUTTON,point(0));
@@ -200,17 +224,281 @@ int interactionChecks(){
     ASSERT_UI(abs(r.left+r.right-e.left-e.right)<=1&&abs(r.top+r.bottom-e.top-e.bottom)<=1&&e.left>r.left&&e.right<r.right);
     finishEditing();ASSERT_UI(!IsWindowVisible(board)&&!IsWindowVisible(editor));
     printf("PASS: restart, unlock, blur deduplication, action guard, whitespace, IME messages, minimum panel\n");
-    DestroyWindow(board);release();ASSERT_UI(DeleteFileW(journal));if(moved)ASSERT_UI(DeleteFileW(sortFile));
+    DestroyWindow(board);release();ASSERT_UI(DeleteFileW(journal)&&GetFileAttributesW(sortFile)==INVALID_FILE_ATTRIBUTES);
     return moved&&centered&&saved?0:1;
+}
+// Mirror the Windows 11 host styles in a second process. Only the fixture
+// created here carries our marker; never attach probes to Explorer.
+constexpr wchar_t hostMarker[]=L"LiteTodo.Probe.PrivateSurface";
+int hostChecks(){
+    HWND host=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP,L"STATIC",L"",
+        WS_POPUP|WS_CLIPCHILDREN|WS_CLIPSIBLINGS,-30000,-30000,2048,2048,nullptr,nullptr,app,nullptr);
+    ASSERT_UI(host&&SetPropW(host,hostMarker,(HANDLE)(UINT_PTR)GetCurrentProcessId()));
+    HWND icons=CreateWindowExW(WS_EX_LAYERED,L"STATIC",L"",WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS,
+        0,0,2048,2048,host,nullptr,app,nullptr);
+    ASSERT_UI(icons&&SetLayeredWindowAttributes(icons,0,255,LWA_ALPHA));
+    wchar_t path[MAX_PATH],cmd[MAX_PATH+100];ASSERT_UI(GetModuleFileNameW(nullptr,path,MAX_PATH));
+    swprintf(cmd,MAX_PATH+100,L"\"%ls\" 192 layer %llu",path,(unsigned long long)(UINT_PTR)host);
+    STARTUPINFOW si={};si.cb=sizeof(si);PROCESS_INFORMATION pi={};
+    ASSERT_UI(CreateProcessW(path,cmd,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
+    CloseHandle(pi.hThread);
+    auto end=GetTickCount64()+15000;
+    while(GetTickCount64()<end){
+        DWORD result=MsgWaitForMultipleObjects(1,&pi.hProcess,FALSE,500,QS_ALLINPUT);
+        if(result==WAIT_OBJECT_0)break;
+        MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
+    }
+    DWORD exitCode=0;ASSERT_UI(GetExitCodeProcess(pi.hProcess,&exitCode));CloseHandle(pi.hProcess);
+    ASSERT_UI(exitCode==0&&IsWindowEnabled(host)&&GetWindow(host,GW_CHILD)==icons);
+    RemovePropW(host,hostMarker);DestroyWindow(host);
+    printf("PASS: 192 DPI cross-process child layers, mock desktop and icon view preserved\n");return 0;
+}
+#include <dwmapi.h>
+// Compare both halves of a synthetic wallpaper through a DWM thumbnail of our
+// own off-screen host. A texture readback alone misses opaque child clipping.
+int opacityChecks(const wchar_t *tmp){
+    ASSERT_UI(setup());dpi=192;
+    ASSERT_UI(GetTempFileNameW(tmp,L"opa",0,ini));
+    constexpr int n=960,origin=-30000;
+    auto popup=[](DWORD ex){return CreateWindowExW(ex|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,L"STATIC",L"",
+        WS_POPUP|WS_CLIPCHILDREN,origin,origin,n,n,nullptr,nullptr,app,nullptr);};
+    testSurface=popup(WS_EX_NOREDIRECTIONBITMAP);HWND mirror=popup(0);
+    ASSERT_UI(testSurface&&mirror&&gpu.start());
+    ASSERT_UI(SetWindowPos(mirror,nullptr,origin+2*n,origin,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE));
+    HWND ground=CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP|WS_EX_LAYERED,L"STATIC",L"",
+        WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS,0,0,n,n,testSurface,nullptr,app,nullptr);
+    ASSERT_UI(ground&&SetLayeredWindowAttributes(ground,0,255,LWA_ALPHA));
+    HDC dc=CreateCompatibleDC(nullptr);BITMAPINFO bi={};auto &hdr=bi.bmiHeader;
+    hdr.biSize=sizeof(hdr);hdr.biWidth=n;hdr.biHeight=-n;hdr.biPlanes=1;hdr.biBitCount=32;
+    void *p=nullptr;auto image=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&p,0,0);
+    ASSERT_UI(dc&&image&&p);auto old=SelectObject(dc,image);auto bits=(DWORD*)p;
+    const DWORD colors[]={0xff20b0f0,0xfff0b020};
+    for(int i=0;i<n*n;i++)bits[i]=colors[(i%n)>=n/2];
+    PaneFrame wallpaper;ASSERT_UI(wallpaper.submit(ground,bits,n,n));
+    ShowWindow(testSurface,SW_SHOWNOACTIVATE);ShowWindow(mirror,SW_SHOWNOACTIVATE);
+    HTHUMBNAIL th=nullptr;ASSERT_UI(SUCCEEDED(DwmRegisterThumbnail(mirror,testSurface,&th)));
+    DWM_THUMBNAIL_PROPERTIES props={};props.dwFlags=DWM_TNP_VISIBLE|DWM_TNP_RECTDESTINATION;
+    props.fVisible=TRUE;props.rcDestination={0,0,n,n};ASSERT_UI(SUCCEEDED(DwmUpdateThumbnailProperties(th,&props)));
+    ASSERT_UI(createBoard({origin+100,origin+50,origin+852,origin+926})&&revealPane(board));
+    const int levels[]={64,102,128,153,191,217,242,255};
+    for(int night=1;night>=0;night--){
+        cfg.night=night;theme();
+        for(int i=0;i<8;i++){
+            probeOpacityIndex=i;ready=true;UINT before=boardFrame.frames;
+            if(i%2)SendMessageW(board,WM_RBUTTONUP,0,0);
+            else SendMessageW(controller,TrayMsg,1,WM_RBUTTONUP);
+            ready=false;
+            ASSERT_UI(cfg.alpha==levels[i]&&UpdateWindow(board)&&boardFrame.frames>before);
+            cfg.alpha=-1;getLayout(false);ASSERT_UI(cfg.alpha==levels[i]&&cfg.night==night);
+            if(i==4){
+                ShowWindow(board,SW_HIDE);ready=true;
+                SendMessageW(controller,WM_POWERBROADCAST,PBT_APMRESUMEAUTOMATIC,0);
+                SendMessageW(board,WM_TIMER,WakeTimer,0);ready=false;
+                ASSERT_UI(!wakeAttempts&&IsWindowVisible(board)&&cfg.alpha==191);
+            }
+            bool ok=false;
+            for(int retry=0;retry<8&&!ok;retry++){
+                MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE))DispatchMessageW(&m);
+                ASSERT_UI(SUCCEEDED(DwmFlush()));memset(bits,0,n*n*4);
+                ASSERT_UI(PrintWindow(mirror,dc,2));GdiFlush();ok=true;
+                for(int side=0;side<2;side++){
+                    int a=levels[i],base=night?24:250;
+                    DWORD sample=bits[400*n+(side?600:200)],outside=bits[400*n+(side?900:40)];
+                    if((outside^colors[side])&0xffffff)ok=false;
+                    for(int shift=0;shift<=16;shift+=8){
+                        int under=(colors[side]>>shift)&255,got=(sample>>shift)&255;
+                        if(abs(got-(base*a+under*(255-a)+127)/255)>2)ok=false;
+                    }
+                }
+            }
+            printf("theme=%d alpha=%d left=%06lx right=%06lx\n",night,cfg.alpha,bits[400*n+200]&0xffffff,bits[400*n+600]&0xffffff);
+            ASSERT_UI(ok);
+            ASSERT_UI(WindowFromPoint({origin+200,origin+400})==board);
+        }
+    }
+    DwmUnregisterThumbnail(th);wallpaper.clear();DestroyWindow(board);DestroyWindow(mirror);DestroyWindow(testSurface);
+    SelectObject(dc,old);DeleteObject(image);DeleteDC(dc);release();ASSERT_UI(DeleteFileW(ini));
+    printf("PASS: 192 DPI opacity, INI reload, WM_PAINT and two-color DWM blends including resume\n");return 0;
+}
+bool readTexture(ID3D11Texture2D *src,const DWORD *bits,UINT w,UINT h){
+    D3D11_TEXTURE2D_DESC d={};src->GetDesc(&d);
+    if(d.Width!=w||d.Height!=h||d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)return false;
+    d.Usage=D3D11_USAGE_STAGING;d.BindFlags=d.MiscFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComRef<ID3D11Texture2D> staging;
+    if(FAILED(gpu.device->CreateTexture2D(&d,nullptr,&staging.p)))return false;
+    gpu.context->CopyResource(staging.p,src);
+    D3D11_MAPPED_SUBRESOURCE mem={};
+    if(FAILED(gpu.context->Map(staging.p,0,D3D11_MAP_READ,0,&mem)))return false;
+    bool same=true;
+    for(UINT y=0;y<h&&same;y++)same=!memcmp((BYTE*)mem.pData+y*mem.RowPitch,bits+y*w,w*4);
+    gpu.context->Unmap(staging.p,0);
+    if(!same||bits[0])return false;
+    if(collapsed){
+        // The 77px (225%) resampled icon has alpha 254 at its center, not 255.
+        // Compare the entire GPU surface byte-for-byte above, then check fade.
+        DWORD center=bits[(h/2)*w+w/2]>>24;
+        return center>=(254*207+128)/256&&center<=(255*207+128)/256;
+    }
+    DWORD tone=((cfg.night?24:250)*cfg.alpha+127)/255;
+    DWORD expected=(DWORD(cfg.alpha)<<24)|tone*0x10101;
+    if(bits[px(22)*w+px(8)]!=expected)return false;
+    for(int y=px(12);y<px(29);y++)for(int x=px(16);x<px(90);x++)if(bits[y*w+x]!=expected)return true;
+    return false;
+}
+bool checkFrame(HWND w){
+    auto &f=w==board?boardFrame:editFrame;
+    UINT before=f.frames;inspectTexture=readTexture;
+    bool result=RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW)!=FALSE;
+    inspectTexture=nullptr;
+    DXGI_SWAP_CHAIN_DESC1 d={};
+    return result&&f.frames>before&&f.target.p&&f.visual.p&&f.upload.p&&SUCCEEDED(f.chain->GetDesc1(&d))&&
+        d.AlphaMode==DXGI_ALPHA_MODE_PREMULTIPLIED&&d.SwapEffect==DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+}
+// Exercise the real layered children under a private, off-screen desktop.
+int layerChecks(){
+    ASSERT_UI(!IsWindowVisible(controller)&&GetParent(board)==surface);
+    ASSERT_UI((GetWindowLongPtrW(board,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD);
+    const UINT flags=SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOMOVE;
+    HWND other=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"",WS_POPUP,-30000,-30000,32,32,nullptr,nullptr,app,nullptr);
+    ASSERT_UI(other&&SetWindowPos(testSurface,HWND_TOP,0,0,0,0,flags|SWP_SHOWWINDOW));
+    ASSERT_UI(revealPane(board)&&presentBoard()&&initialFrame());
+    ASSERT_UI(SetWindowPos(other,HWND_TOP,0,0,0,0,flags|SWP_SHOWWINDOW));
+    auto layered=[](HWND w){
+        const auto ex=GetWindowLongPtrW(w,GWL_EXSTYLE);BYTE alpha=0;DWORD flags=0;
+        return (ex&WS_EX_NOREDIRECTIONBITMAP)&&(ex&WS_EX_LAYERED)&&!(ex&WS_EX_TRANSPARENT)&&
+            GetLayeredWindowAttributes(w,nullptr,&alpha,&flags)&&alpha==255&&flags==LWA_ALPHA;
+    };
+    ASSERT_UI(layered(board));
+    ASSERT_UI(checkFrame(board));
+    cfg.night=!cfg.night;cfg.alpha=255;theme();ASSERT_UI(checkFrame(board));
+    cfg.night=!cfg.night;theme();ASSERT_UI(checkFrame(board));
+    // A cold start must go straight to an editable panel, with no timeout.
+    SendMessageW(board,WM_TIMER,6,0);
+    ASSERT_UI(IsWindowVisible(board));
+    SendMessageW(board,TrayMsg,1,WM_RBUTTONUP);
+    ASSERT_UI(IsWindowVisible(board)&&probeMenuCount==1);
+    // Exercise the real controller forwarding path. Only the popup selection is simulated.
+    auto trayClick=[](int command){
+        probeMenuCommand=command;ready=true;
+        SendMessageW(controller,TrayMsg,1,WM_RBUTTONUP);
+        ready=false;probeMenuCommand=0;
+    };
+    trayClick(0);ASSERT_UI(probeMenuCount==2&&IsWindowVisible(board));
+    probeOpacityIndex=3;SendMessageW(board,TrayMsg,1,WM_RBUTTONUP);probeOpacityIndex=-1;
+    ASSERT_UI(cfg.alpha==153&&checkFrame(board));
+    pressAt(60,QuickY+12);ASSERT_UI(quick&&drafting&&edit);
+    finishEditing();ASSERT_UI(!drafting&&!db.active.count&&!editFrame.upload.p);
+    printf("PASS: tray dismiss, repeat, opacity and immediate quick entry\n");
+    measure("DComp board");
+    RECT start;GetWindowRect(board,&start);
+    ASSERT_UI(start.left==-29900&&start.top==-29900);
+    auto power=[](WPARAM event){
+        ready=true;SendMessageW(controller,WM_POWERBROADCAST,event,0);ready=false;
+    };
+    ShowWindow(board,SW_HIDE);
+    power(PBT_APMSUSPEND);ASSERT_UI(!IsWindowVisible(board));
+    db.day=20200101;ASSERT_UI(db.active.push({1,db.day,L"昨日已完成"}));
+    UINT submitted=boardFrame.frames;
+    power(PBT_APMRESUMEAUTOMATIC);power(PBT_APMRESUMESUSPEND);
+    ASSERT_UI(db.day==today()&&!db.active.count);
+    // Let Windows deliver the actual deferred timer through the hidden controller's board.
+    ULONGLONG until=GetTickCount64()+2500;
+    while(!IsWindowVisible(board)&&GetTickCount64()<until){
+        MSG msg;
+        if(PeekMessageW(&msg,board,WM_TIMER,WM_TIMER,PM_REMOVE))DispatchMessageW(&msg);
+        else MsgWaitForMultipleObjectsEx(0,nullptr,50,QS_TIMER,0);
+    }
+    RECT awake;GetWindowRect(board,&awake);
+    ASSERT_UI(IsWindowVisible(board)&&aboveIcons(board)&&boardFrame.frames>submitted&&EqualRect(&start,&awake));
+    ASSERT_UI(!wakeAttempts&&cfg.alpha==153);
+    auto tick=[](){SendMessageW(board,WM_TIMER,WakeTimer,0);};
+    submitted=boardFrame.frames;tick();ASSERT_UI(boardFrame.frames==submitted);
+    power(PBT_APMPOWERSTATUSCHANGE);ASSERT_UI(!wakeAttempts);
+    power(PBT_APMRESUMEAUTOMATIC);power(PBT_APMSUSPEND);ASSERT_UI(!wakeAttempts);
+    // A temporarily unavailable desktop must not trigger an unbounded poll.
+    ShowWindow(testSurface,SW_HIDE);power(PBT_APMRESUMEAUTOMATIC);
+    tick();tick();tick();ASSERT_UI(!wakeAttempts);
+    power(PBT_APMRESUMESUSPEND);tick();ASSERT_UI(wakeAttempts==2);
+    ShowWindow(testSurface,SW_SHOWNOACTIVATE);tick();
+    ASSERT_UI(!wakeAttempts&&IsWindowVisible(board)&&aboveIcons(board));
+    auto cycle=[&](){
+        ShowWindow(other,SW_HIDE);
+        if(!IsWindowVisible(board)||IsIconic(board)||GetAncestor(board,GA_ROOT)!=testSurface)return false;
+        if(!SetWindowPos(other,HWND_TOP,0,0,0,0,flags|SWP_SHOWWINDOW))return false;
+        for(HWND h=GetWindow(testSurface,GW_HWNDPREV);h;h=GetWindow(h,GW_HWNDPREV))if(h==other)return true;
+        return false;
+    };
+    for(int i=0;i<10;i++)ASSERT_UI(cycle()&&aboveIcons(board));
+    foldBoard();ASSERT_UI(collapsed&&width(board)==Badge);
+    ASSERT_UI(placePane(board,-29900,-29900,0,0,SWP_NOSIZE)&&presentBoard()&&cycle());
+    ShowWindow(board,SW_HIDE);power(PBT_APMRESUMEAUTOMATIC);tick();
+    ASSERT_UI(!wakeAttempts&&collapsed&&width(board)==Badge&&IsWindowVisible(board));
+    ASSERT_UI(checkFrame(board)&&aboveIcons(board));
+    showBoard();RECT restored;GetWindowRect(board,&restored);
+    ASSERT_UI(!collapsed&&EqualRect(&start,&restored));
+    beginEditing(nullptr);
+    ASSERT_UI(drafting&&GetParent(editor)==surface&&GetParent(edit)==editor&&GetAncestor(editor,GA_ROOT)==surface);
+    ASSERT_UI(placePane(editor,start.left+px(Margin),start.top+px(80),0,0,SWP_NOSIZE));
+    ASSERT_UI(revealPane(editor)&&presentWindow(editor));
+    ASSERT_UI(GetWindow(surface,GW_CHILD)==editor&&GetWindow(editor,GW_HWNDNEXT)==board);
+    ASSERT_UI(layered(editor)&&checkFrame(editor));
+    if(GetPropW(surface,hostMarker))ASSERT_UI(GetWindow(board,GW_HWNDNEXT));
+    SetWindowTextW(edit,L"保留未保存草稿");
+    ShowWindow(editor,SW_HIDE);ShowWindow(board,SW_HIDE);
+    gpu.compositor.reset(); // Simulate loss of the compositor on wake.
+    power(PBT_APMRESUMESUSPEND);tick();
+    ASSERT_UI(!wakeAttempts&&IsWindowVisible(board)&&IsWindowVisible(editor)&&!IsWindowEnabled(board));
+    ASSERT_UI(GetWindow(editor,GW_HWNDNEXT)==board&&checkFrame(board)&&checkFrame(editor));
+    printf("PASS: deferred wake, bounded retries, badge, device rebuild and editor layering\n");
+    for(int i=0;i<10;i++)ASSERT_UI(cycle()&&IsWindowVisible(editor)&&!IsIconic(editor)&&aboveIcons(editor)&&aboveIcons(board));
+    SendMessageW(editor,WM_ACTIVATE,WA_INACTIVE,0);
+    wchar_t draft[64]={};GetWindowTextW(edit,draft,64);
+    ASSERT_UI(drafting&&!wcscmp(draft,L"保留未保存草稿")&&!db.active.count);
+    finishEditing();ASSERT_UI(!IsWindowVisible(editor)&&IsWindowEnabled(board)&&!editFrame.upload.p);
+    ASSERT_UI(checkFrame(board));
+    printf("PASS: private D3D11 readback, alpha, DComp targets, badge resize and editor\n");
+    DWORD count=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    auto reused=boardFrame.upload.p;
+    for(int i=0;i<40;i++)ASSERT_UI(presentBoard());
+    ASSERT_UI(reused&&boardFrame.upload.p==reused);
+    ASSERT_UI(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=count+1);
+    HWND original=surface;surface=nullptr;
+    ASSERT_UI(!revealPane(board)&&!placePane(board,0,0,1,1)&&!presentBoard());
+    surface=original;ASSERT_UI(!IsWindowVisible(board)&&attachedPane(board)&&revealPane(board));
+    ShowWindow(testSurface,SW_HIDE);ASSERT_UI(!IsWindowVisible(board));
+    probeMenuCommand=5;SendMessageW(board,TrayMsg,1,WM_RBUTTONUP);
+    ASSERT_UI(!IsWindow(board)&&!boardFrame.chain.p&&!editFrame.chain.p);
+    ASSERT_UI(!boardFrame.upload.p&&!editFrame.upload.p);
+    ASSERT_UI(!editor&&IsWindow(testSurface));
+    DestroyWindow(other);if(!GetPropW(testSurface,hostMarker))DestroyWindow(testSurface);
+    release();ASSERT_UI(DeleteFileW(journal));
+    printf("PASS: desktop children, 20 simulated app cycles, offset, badge, editor, draft and cleanup\n");return 0;
 }
 int main(int argc,char **argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     wchar_t tmp[MAX_PATH];GetTempPathW(MAX_PATH,tmp);
     if(argc==2&&!strcmp(argv[1],"launch"))return launchChecks(tmp);
+    if(argc==2&&!strcmp(argv[1],"opacity"))return opacityChecks(tmp);
+    if(argc==2&&!strcmp(argv[1],"host")){app=GetModuleHandleW(nullptr);return hostChecks();}
     ASSERT_UI(GetTempFileNameW(tmp,L"ltt",0,journal));
-    wcscpy(sortFile,journal);wcscat(sortFile,L".ord");ASSERT_UI(loadOrder());
+    wcscpy(sortFile,journal);wcscat(sortFile,L".ord");
+    if(argc==2&&!strcmp(argv[1],"migration"))return migrationChecks(tmp);
     ASSERT_UI(setup());if(argc>=2)dpi=clamp(atoi(argv[1]),96,288);printf("test dpi: %d\n",dpi);
-    ASSERT_UI(db.open(journal,today()));ASSERT_UI(createBoard(box(0,0,376,438),nullptr));
+    bool layer=argc>=3&&!strcmp(argv[2],"layer");
+    int origin=layer?-30000:0;
+    if(layer&&argc==4){
+        testSurface=(HWND)(UINT_PTR)strtoull(argv[3],nullptr,10);DWORD pid=0;
+        ASSERT_UI(GetWindowThreadProcessId(testSurface,&pid)&&GetPropW(testSurface,hostMarker)==(HANDLE)(UINT_PTR)pid);
+    }else testSurface=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"",WS_POPUP|WS_CLIPCHILDREN,origin,origin,4096,4096,nullptr,nullptr,app,nullptr);
+    ASSERT_UI(testSurface);
+    RECT initial=box(0,0,376,438);
+    if(layer)OffsetRect(&initial,origin+100,origin+100);
+    ASSERT_UI(db.open(journal,today())&&importLegacyOrder());ASSERT_UI(createBoard(initial));
+    if(layer){
+        printf("board is independent top-level=%d, desktop child=%d\n",GetAncestor(board,GA_ROOT)==board,IsChild(testSurface,board));
+        ASSERT_UI(IsChild(testSurface,board)&&GetAncestor(board,GA_ROOT)==testSurface);
+        return layerChecks();
+    }
     if(argc==3){ASSERT_UI(SetWindowPos(board,nullptr,0,0,px(308),px(438),SWP_NOACTIVATE|SWP_NOZORDER));return interactionChecks();}
     ASSERT_UI(badgeIcon&&trayIcon&&!IsWindowVisible(board));measure("hidden window");
     ASSERT_UI(SetWindowPos(board,nullptr,0,0,px(402),px(480),SWP_NOACTIVATE|SWP_NOZORDER));
@@ -296,8 +584,8 @@ int main(int argc,char **argv){
     LARGE_INTEGER before,after;ASSERT_UI(GetFileSizeEx(db.file,&before));
     rowMsg(WM_LBUTTONDOWN,2);rowMsg(WM_MOUSEMOVE,0);ASSERT_UI(drag.active&&previewIndex(0)==2&&render(L"drag05.bmp"));
     rowMsg(WM_LBUTTONUP,0);ASSERT_UI(!drag.active&&idAt(0)==3&&idAt(1)==2&&idAt(2)==4&&idAt(3)==1);
-    ASSERT_UI(GetFileSizeEx(db.file,&after)&&before.QuadPart==after.QuadPart);
-    db.close();ASSERT_UI(db.open(journal,today())&&loadOrder());refresh();ASSERT_UI(idAt(0)==3&&idAt(1)==2&&idAt(2)==4&&idAt(3)==1);
+    ASSERT_UI(GetFileSizeEx(db.file,&after)&&after.QuadPart>before.QuadPart&&GetFileAttributesW(sortFile)==INVALID_FILE_ATTRIBUTES);
+    db.close();ASSERT_UI(db.open(journal,today())&&db.hasOrder);refresh();ASSERT_UI(idAt(0)==3&&idAt(1)==2&&idAt(2)==4&&idAt(3)==1);
     rowMsg(WM_LBUTTONDOWN,0);rowMsg(WM_MOUSEMOVE,3);ASSERT_UI(drag.to==2);rowMsg(WM_LBUTTONUP,3);
     ASSERT_UI(idAt(0)==2&&idAt(2)==3&&idAt(3)==1);
     rowMsg(WM_LBUTTONDOWN,1);rowMsg(WM_MOUSEMOVE,0);SendMessageW(board,WM_CAPTURECHANGED,0,0);ASSERT_UI(drag.from<0&&idAt(0)==2);
@@ -307,10 +595,10 @@ int main(int argc,char **argv){
     SendMessageW(board,WM_LBUTTONDOWN,MK_LBUTTON,pt);SendMessageW(board,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(px(17),px(81)));
     SendMessageW(board,WM_LBUTTONUP,0,pt);ASSERT_UI(collapsed&&dockMoved&&nearestEdge(dockPoint).x==dockPoint.x);
     pressAt(17,17);GetWindowRect(board,&restored);ASSERT_UI(!collapsed&&EqualRect(&expanded,&restored)&&!IsWindowVisible(board));
-    printf("PASS: locked drag, restart, journal unchanged, group boundary, capture loss, badge dock & restore\n");
+    printf("PASS: locked drag, restart from journal alone, group boundary, capture loss, badge dock & restore\n");
     pressAt(50,QuickY+14);SetWindowTextW(edit,L"草稿回车按钮");finishEditing(true);
     pressAt(width(board)-Margin-18,QuickY+14);ASSERT_UI(quick&&db.active.count==5&&!*quickDraft);finishEditing();
-    db.close();ASSERT_UI(db.open(journal,today())&&loadOrder());refresh();
+    db.close();ASSERT_UI(db.open(journal,today())&&db.hasOrder);refresh();
     ASSERT_UI(idAt(0)==5&&idAt(1)==2&&idAt(2)==4&&idAt(3)==3&&idAt(4)==1);
     DWORD gdi=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
     for(int i=0;i<40;i++)ASSERT_UI(render());
@@ -348,8 +636,8 @@ int main(int argc,char **argv){
     for(int i=0;i<12;++i)ASSERT_UI(change('N',0,L"长列表排序"));
     rowMsg(WM_LBUTTONDOWN,0);rowMsg(WM_MOUSEMOVE,visible());SendMessageW(board,WM_TIMER,4,0);
     ASSERT_UI(first==1&&drag.active);stopDrag();ASSERT_UI(idAt(0)==db.last);
-    db.close();ASSERT_UI(db.open(journal,today()+1)&&loadOrder());refresh();ASSERT_UI(db.find(5)<0&&db.find(1)<0&&idAt(0)==db.last);
+    db.close();ASSERT_UI(db.open(journal,today()+1)&&db.hasOrder);refresh();ASSERT_UI(db.find(5)<0&&db.find(1)<0&&idAt(0)==db.last);
     ASSERT_UI(idAt(order.count-1)==3&&idAt(order.count-2)==4&&idAt(order.count-3)==2);
     cfg.night=0;theme();ASSERT_UI(render());ASSERT_UI(!IsWindowVisible(board)&&!IsWindowVisible(editor));
-    DestroyWindow(board);release();ASSERT_UI(DeleteFileW(journal)&&DeleteFileW(sortFile));printf("PASS: compact UI, editor, click targets, history, startup mock + 40 repaints\n");return 0;
+    DestroyWindow(board);release();ASSERT_UI(DeleteFileW(journal)&&GetFileAttributesW(sortFile)==INVALID_FILE_ATTRIBUTES);printf("PASS: compact UI, editor, click targets, history, startup mock + 40 repaints\n");return 0;
 }

@@ -10,7 +10,7 @@ POINT nearestEdge(POINT p){
 }
 void placeBadge(POINT p){
     dockPoint=nearestEdge(p);dockKnown=true;
-    SetWindowPos(board,nullptr,dockPoint.x,dockPoint.y,px(Badge),px(Badge),SWP_NOZORDER|SWP_NOACTIVATE);
+    placePane(board,dockPoint.x,dockPoint.y,px(Badge),px(Badge));
     presentBoard();repaint(board);
 }
 void foldBoard(){
@@ -24,16 +24,16 @@ void foldBoard(){
         }
     }
     collapsed=true;tracking=overCaption=overQuick=false;hover=hotTool=hotAction=-1;
-    placeBadge(dockPoint);saveLayout();settle();
+    placeBadge(dockPoint);saveLayout();
 }
-void showBoard(){
+bool showBoard(){
     if(collapsed){
         collapsed=dockHeld=dockMoved=tracking=false;
-        auto r=expandedRect;SetWindowPos(board,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_NOZORDER);
+        auto r=expandedRect;placePane(board,r.left,r.top,r.right-r.left,r.bottom-r.top);
         presentBoard();
     }
-    if(ready)ShowWindow(board,SW_SHOWNOACTIVATE);
-    repaint(board);settle();
+    if(ready&&!revealPane(board))return false;
+    repaint(board);return true;
 }
 bool badgeMessage(HWND w,UINT m,LPARAM b){
     switch(m){
@@ -46,12 +46,12 @@ bool badgeMessage(HWND w,UINT m,LPARAM b){
             int dx=GET_X_LPARAM(b)-grab.x,dy=GET_Y_LPARAM(b)-grab.y;
             if(dockMoved||abs(dx)+abs(dy)>px(4)){
                 RECT r;GetWindowRect(w,&r);dockMoved=true;
-                SetWindowPos(w,nullptr,r.left+dx,r.top+dy,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER);
+                placePane(w,r.left+dx,r.top+dy,0,0,SWP_NOSIZE);
             }
         }return true;
     case WM_LBUTTONUP:
         if(dockHeld){bool moved=dockMoved;dockHeld=false;if(GetCapture()==w)ReleaseCapture();
-            if(moved){RECT r;GetWindowRect(w,&r);placeBadge({r.left,r.top});saveLayout();settle();}else showBoard();}
+            if(moved){RECT r;GetWindowRect(w,&r);placeBadge({r.left,r.top});saveLayout();}else showBoard();}
         return true;
     case WM_CAPTURECHANGED:if(dockHeld){dockHeld=false;placeBadge(dockPoint);}return true;
     case WM_DISPLAYCHANGE:expandedRect=getLayout(false);placeBadge(dockPoint);return true;
